@@ -80,8 +80,9 @@ def import_structure(source=SOURCE):
 
 def structure(db,course_id):
     version=one(db,'SELECT * FROM curriculum_relation_versions WHERE active=1')
-    chapters=rows(db,'SELECT * FROM learning_chapters WHERE course_id=:c ORDER BY position',c=course_id)
+    chapters=rows(db,'SELECT * FROM learning_chapters h WHERE course_id=:c AND EXISTS (SELECT 1 FROM learning_skill_chapters m WHERE m.chapter_id=h.id) ORDER BY position',c=course_id)
     for ch in chapters:ch['skills']=rows(db,'''SELECT s.id,s.name FROM learning_skill_chapters m JOIN curriculum_catalog_skills s ON s.id=m.skill_id WHERE m.chapter_id=:i ORDER BY s.id''',i=ch['id'])
+    for position,ch in enumerate(chapters,1):ch['position']=position
     result={'version':version,'chapters':chapters,'course_prerequisites':[],'skill_prerequisites':[],'chapter_prerequisites':[],'external_requirements':[]}
     if not version:return result
     v=version['id']
@@ -93,6 +94,8 @@ def structure(db,course_id):
     result['chapter_prerequisites']=rows(db,'''SELECT p.*,b.title AS before_name,a.title AS after_name FROM curriculum_chapter_prerequisites p
         JOIN learning_chapters b ON b.id=p.before_id JOIN learning_chapters a ON a.id=p.after_id
         WHERE p.version_id=:v AND a.course_id=:c ORDER BY p.after_id,p.before_id''',v=v,c=course_id)
+    visible_chapters={ch['id'] for ch in chapters}
+    result['chapter_prerequisites']=[p for p in result['chapter_prerequisites'] if {p['before_id'],p['after_id']}<=visible_chapters]
     result['external_requirements']=rows(db,'SELECT * FROM curriculum_external_requirements WHERE version_id=:v AND course_id=:c ORDER BY name',v=v,c=course_id)
     return result
 

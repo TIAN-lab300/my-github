@@ -6,6 +6,14 @@ export function CurriculumCatalog({onOpen,role}:{role:string;onOpen:(id:string)=
  const [courses,setCourses]=useState<any[]>([]),[selected,setSelected]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false),[query,setQuery]=useState(''),[year,setYear]=useState(''),[type,setType]=useState('');
  async function load(){setBusy(true);setError('');try{const r=await api('/curriculum/catalog');setCourses(r.courses);setSelected(old=>{const requested=new URLSearchParams(location.hash.split('?')[1]||'').get('course');return r.courses.some((c:any)=>c.id===requested)?requested!:r.courses.some((c:any)=>c.id===old)?old:''})}catch(e){setError((e as Error).message)}finally{setBusy(false)}}
  useEffect(()=>{void load()},[]);
+ useEffect(()=>{
+  const syncCourse=()=>{
+   const requested=new URLSearchParams(location.hash.split('?')[1]||'').get('course');
+   setSelected(courses.some(c=>c.id===requested)?requested!:'');
+  };
+  window.addEventListener('hashchange',syncCourse);
+  return ()=>window.removeEventListener('hashchange',syncCourse);
+ },[courses]);
  const [guide,setGuide]=useState<{id:string;body:string}|null>(null);
  async function openGuide(id:string){
   setError('');
