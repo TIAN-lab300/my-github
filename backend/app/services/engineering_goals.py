@@ -6,6 +6,13 @@ from app.core.db import transaction,one,rows,run,insert,uid,now,dump,audit,touch
 from app.core.security import fail
 
 PREFIX='catalog:'
+DRAFT_LIMIT=10
+
+def require_draft_slot(db, student_id):
+    count=one(db,'SELECT COUNT(*) AS total FROM project_goal_proposals WHERE student_id=:u AND confirmed_goal_id IS NULL',u=student_id)['total']
+    if count>=DRAFT_LIMIT:
+        fail(409,'工程草稿最多保存10份，请编辑已有草稿或删除一份后再新建。','DRAFT_LIMIT_REACHED')
+
 
 def context(db,goal_id):
     return one(db,'SELECT * FROM project_goal_contexts WHERE goal_id=:g',g=goal_id)

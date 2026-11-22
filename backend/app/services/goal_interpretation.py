@@ -6,11 +6,18 @@ from app.services.planning_rules import graph_snapshot
 from app.services import engineering_goals as project
 
 
-def interpret(text,user,consent):
+def interpret(text,user,consent,draft_id=None):
     if not isinstance(text,str) or not 1<=len(text.strip())<=2000:fail(422,'请输入1至2000字目标描述')
     if consent is not True:fail(422,'解析目标需要允许发送目标描述和公开课程目录')
     text=text.strip()
     with transaction() as db:
+        draft=None
+        if draft_id is not None:
+            if not isinstance(draft_id,str):fail(422,'草稿编号无效')
+            draft=one(db,'SELECT * FROM project_goal_proposals WHERE id=:i AND student_id=:u',i=draft_id,u=user['id'])
+            if not draft:fail(404,'草稿不存在')
+            if draft['confirmed_goal_id']:fail(409,'该草稿已确认为目标')
+        else:project.require_draft_slot(db,user['id'])
         graph,version=graph_snapshot(db);catalog=project.catalog(db)
         settings=one(db,'SELECT timezone FROM budgets WHERE user_id=:u',u=user['id'])
     from datetime import datetime
@@ -70,9 +77,17 @@ def interpret(text,user,consent):
     can_save=bool(expanded) and kind!='unclear' and (kind=='project' or not response['clarifications']) and not scope_warnings
     analysis={**response,'scope_warnings':scope_warnings,'skills':expanded,'relation_version':relation,'graph_version':version,
               'graph_hash':hashlib.sha256(dump(graph).encode()).hexdigest(),'can_save':can_save,'coverage_status':'partial' if response['uncovered_capabilities'] else 'mapped','unknown_capabilities':[{'name':n,'mastery':'unknown','assessment_status':'not_assessed','resource_status':'missing'} for n in response['uncovered_capabilities']],'mode':'cloud','model_called':True}
-    proposal_id=uid()
+    proposal_id=draft_id or uid()
     with transaction() as db:
-        insert(db,'project_goal_proposals',id=proposal_id,student_id=user['id'],description=text,mode='unified',model_config_id=config_id,analysis=dump(analysis),created_at=now())
+        if draft:
+            current=one(db,'SELECT * FROM project_goal_proposals WHERE id=:i AND student_id=:u',i=draft_id,u=user['id'])
+            if current!=draft:fail(409,'解析期间草稿已更改或删除，请刷新后重试')
+            previous=json.loads(draft['analysis'])
+            analysis.update(draft_settings=previous.get('draft_settings',{}),draft_version=previous.get('draft_version',0)+1)
+            run(db,"UPDATE project_goal_proposals SET description=:d,mode='unified',model_config_id=:c,analysis=:a WHERE id=:i",d=text,c=config_id,a=dump(analysis),i=proposal_id)
+        else:
+            project.require_draft_slot(db,user['id'])
+            insert(db,'project_goal_proposals',id=proposal_id,student_id=user['id'],description=text,mode='unified',model_config_id=config_id,analysis=dump(analysis),created_at=now())
         audit(db,user['id'],'learning_goal_interpreted',proposal_id,dump({'goal_type':kind,'model_config_id':config_id}))
         config=one(db,'SELECT model FROM model_configs WHERE id=:i',i=config_id)
     return {**analysis,'proposal_id':proposal_id,'model':config['model'],'needs_clarification':response['clarifications']+scope_warnings}

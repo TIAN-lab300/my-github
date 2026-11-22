@@ -9,22 +9,47 @@ export function GraphManager(){
  const [versions,setVersions]=useState<any[]>([]);
  const [message,setMessage]=useState('');
  const [busy,setBusy]=useState(false);
+ const [view,setView]=useState<'overview'|'edit'|'versions'>('overview');
+ const [selectedNode,setSelectedNode]=useState('');
+ const active=versions.find(v=>v.active);
+ const displayNodes:typeof initial=active?(typeof active.nodes==='string'?JSON.parse(active.nodes):active.nodes):initial;
+ const displayEdges:string[][]=active?(typeof active.edges==='string'?JSON.parse(active.edges):active.edges):[['functions','recursion'],['recursion','stack']];
+ const currentNode=displayNodes.find(node=>node.id===selectedNode)||displayNodes[0];
+ const priorNodes=displayNodes.filter(node=>displayEdges.some(([before,after])=>before===node.id&&after===currentNode?.id));
+ const nextNodes=displayNodes.filter(node=>displayEdges.some(([before,after])=>after===node.id&&before===currentNode?.id));
  async function load(){setVersions(await api('/admin/graphs'))}
  useEffect(()=>{load().catch(e=>setMessage(e.message));api<any[]>('/resources').then(setResources).catch(e=>setMessage(e.message))},[]);
- return <section className="card"><h2>版本化知识图谱</h2>
-  <p>节点时长、先修边与题目映射将随路径版本保存。正式启用前会检查主题题库映射。</p>
+ return <section className="card graph-manager"><h2>版本化知识图谱</h2>
+  <nav className="graph-navigation" aria-label="知识图谱工作区">
+   <button type="button" aria-pressed={view==='overview'} onClick={()=>setView('overview')}>关系预览</button>
+   <button type="button" aria-pressed={view==='edit'} onClick={()=>setView('edit')}>编辑图谱</button>
+   <button type="button" aria-pressed={view==='versions'} onClick={()=>setView('versions')}>版本管理</button>
+  </nav>
   {message&&<p role="status">{message}</p>}
+  {view==='overview'&&<div className="graph-overview">
+   <p className="muted">{active?'当前版本 '+active.id.slice(0,8):'预设图谱'} · {displayNodes.length} 个知识点 · {displayEdges.length} 条先修关系</p>
+   <div className="graph-preview-layout">
+    <div className="graph-preview-nodes" aria-label="知识点">
+     {displayNodes.map(node=><button key={node.id} aria-pressed={currentNode?.id===node.id} onClick={()=>setSelectedNode(node.id)}>{node.name}</button>)}
+    </div>
+    {currentNode&&<div className="graph-preview-detail"><h3>{currentNode.name}</h3>
+     <p>先修知识点：{priorNodes.map(node=>node.name).join('、')||'无'}</p>
+     <p>后续知识点：{nextNodes.map(node=>node.name).join('、')||'无'}</p>
+    </div>}
+   </div>
+  </div>}
+  {view==='edit'&&<>
   <form onSubmit={async e=>{e.preventDefault();setBusy(true);try{await api('/admin/graphs','POST',{nodes,edges});setMessage('图谱版本已登记，核对后可启用');await load()}catch(e){setMessage((e as Error).message)}finally{setBusy(false)}}}>
-   {nodes.map((node,index)=><fieldset key={node.id}><legend>{node.name}</legend>
+   <div className="graph-node-grid">{nodes.map((node,index)=><fieldset className="graph-node" key={node.id}><legend>{node.name}</legend>
     <label>预计分钟<input type="number" min={1} required value={node.minutes} onChange={e=>setNodes(nodes.map((n,i)=>i===index?{...n,minutes:Number(e.target.value)}:n))}/></label>
-    <p>必须先学习</p>{nodes.filter(n=>n.id!==node.id).map(before=><label key={before.id}><input type="checkbox" checked={edges.some(e=>e[0]===before.id&&e[1]===node.id)} onChange={e=>setEdges(e.target.checked?[...edges,[before.id,node.id]]:edges.filter(edge=>!(edge[0]===before.id&&edge[1]===node.id)))}/>{before.name}</label>)}
-   </fieldset>)}
+    <p>必须先学习</p><div className="graph-options">{nodes.filter(n=>n.id!==node.id).map(before=><label key={before.id}><input type="checkbox" checked={edges.some(e=>e[0]===before.id&&e[1]===node.id)} onChange={e=>setEdges(e.target.checked?[...edges,[before.id,node.id]]:edges.filter(edge=>!(edge[0]===before.id&&edge[1]===node.id)))}/>{before.name}</label>)}</div>
+   </fieldset>)}</div>
    <button disabled={busy}>保存图谱版本</button>
   </form>
   <details><summary>根据授权资料生成新主题草稿</summary>
    <form onSubmit={async event=>{event.preventDefault();const form=new FormData(event.currentTarget);setBusy(true);try{const result:any=await api('/admin/graphs/generate','POST',{goal:form.get('goal'),resource_ids:form.getAll('resource_ids')});setMessage('图谱与题库草稿已生成，请逐题核对后启用 '+result.id);await load()}catch(error){setMessage((error as Error).message)}finally{setBusy(false)}}}>
     <label>主题目标<input name="goal" required maxLength={200}/></label>
-    <fieldset><legend>选择已授权云端处理的来源</legend>{resources.filter(item=>item.cloud_allowed&&item.parse_status==='ready').map(item=><label key={item.id}><input type="checkbox" name="resource_ids" value={item.id}/>{item.title}</label>)}</fieldset>
+    <fieldset className="graph-options graph-sources"><legend>选择已授权云端处理的来源</legend>{resources.filter(item=>item.cloud_allowed&&item.parse_status==='ready').map(item=><label key={item.id}><input type="checkbox" name="resource_ids" value={item.id}/>{item.title}</label>)}</fieldset>
     <button disabled={busy}>生成待审核草稿</button>
    </form>
   </details>
@@ -33,8 +58,10 @@ export function GraphManager(){
     <label>图谱与题库JSON<textarea value={advanced} onChange={event=>setAdvanced(event.target.value)} required rows={16}/></label><button disabled={busy}>登记主题草稿</button>
    </form>
   </details>
-  {versions.map(v=><section className="card" key={v.id}><p>图谱版本 {v.id.slice(0,8)} · {new Date(v.created_at).toLocaleString()} · {v.active?'已启用':'已登记'}</p>
-   <button disabled={busy} onClick={()=>setAdvanced(JSON.stringify({nodes:JSON.parse(v.nodes),edges:JSON.parse(v.edges)},null,2))}>查看图谱与题库</button>
+  </>}
+  {view==='versions'&&!versions.length&&<p>暂无已登记版本。</p>}
+  {view==='versions'&&versions.map(v=><section className="graph-version" key={v.id}><p>图谱版本 {v.id.slice(0,8)} · {new Date(v.created_at).toLocaleString()} · {v.active?'已启用':'已登记'}</p>
+   <button disabled={busy} onClick={()=>{setAdvanced(JSON.stringify({nodes:typeof v.nodes==='string'?JSON.parse(v.nodes):v.nodes,edges:typeof v.edges==='string'?JSON.parse(v.edges):v.edges},null,2));setView('edit')}}>查看图谱与题库</button>
    <button disabled={busy||!!v.active} onClick={async()=>{if(!confirm('启用此版本将使旧候选需要重新评估，确认？'))return;setBusy(true);try{await api('/admin/graphs/'+v.id+'/activate','POST');setMessage('图谱已启用，新规划将使用该版本');await load()}catch(e){setMessage((e as Error).message)}finally{setBusy(false)}}}>启用图谱版本</button>
   </section>)}
  </section>

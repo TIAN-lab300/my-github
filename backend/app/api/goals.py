@@ -29,7 +29,7 @@ def curriculum(user=Depends(current_user)):
 def interpret(body:dict,user=Depends(current_user)):
     role(user,'student')
     from app.services.goal_interpretation import interpret as analyze
-    return analyze(body.get('text'),user,body.get('cloud_consent'))
+    return analyze(body.get('text'),user,body.get('cloud_consent'),body.get('draft_id'))
 
 
 @router.post('/goals/from-interpretation',status_code=201)
