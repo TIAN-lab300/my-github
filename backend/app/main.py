@@ -27,7 +27,8 @@ async def lifespan(app):
     from app.services.profile_worker import drain_once as profile_once
     from app.services.parse_worker import drain_once as parse_once
     from app.services.vector_index import drain_once as vector_once
-    workers=[asyncio.create_task(consume(profile_once)),asyncio.create_task(consume(parse_once)),asyncio.create_task(consume(vector_once))]
+    from app.services.engineering_goals import auto_replan_once
+    workers=[asyncio.create_task(consume(auto_replan_once)),asyncio.create_task(consume(profile_once)),asyncio.create_task(consume(parse_once)),asyncio.create_task(consume(vector_once))]
     try: yield
     finally:
         stop.set()

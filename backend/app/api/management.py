@@ -32,6 +32,69 @@ def curriculum_teaching_review(user=Depends(current_user)):
     from app.curriculum_review_batch import review_batch
     return review_batch(1)
 
+@router.post('/admin/curriculum/prerequisites', status_code=201)
+def add_curriculum_prerequisite(body: dict, user=Depends(current_user)):
+    role(user, 'admin')
+    from hashlib import sha256
+    from app.services.curriculum_structure import topological_order
+
+    level = body.get('level')
+    kind = body.get('kind')
+    before, after = body.get('before_id'), body.get('after_id')
+    reason = body.get('reason')
+    if level not in ('course', 'skill') or kind not in ('required', 'recommended'):
+        fail(422, '请选择关系层级和类型')
+    if not all(isinstance(value, str) and value.strip() for value in (before, after, reason)):
+        fail(422, '请选择先修与目标，并填写依据')
+    reason = reason.strip()
+    if len(reason) > 1000 or before == after:
+        fail(422, '先修与目标须不同，依据最多1000字')
+
+    edge_tables = {
+        'course': 'curriculum_course_prerequisites',
+        'skill': 'curriculum_skill_prerequisites',
+        'chapter': 'curriculum_chapter_prerequisites',
+    }
+    node_table = 'curriculum_catalog_courses' if level == 'course' else 'curriculum_catalog_skills'
+    with transaction() as db:
+        nodes = rows(db, f'SELECT * FROM {node_table} WHERE id IN (:b,:a)', b=before, a=after)
+        if len(nodes) != 2:
+            fail(422, '先修或目标不存在')
+        if level == 'skill' and nodes[0]['course_id'] != nodes[1]['course_id']:
+            fail(422, '知识点先修须属于同一门课，跨课程依赖请添加课程先修')
+        active = one(db, 'SELECT id FROM curriculum_relation_versions WHERE active=1')
+        old_id = active['id'] if active else None
+        edges = {
+            tier: rows(db, f'SELECT before_id,after_id,kind,reason FROM {table} WHERE version_id=:v ORDER BY before_id,after_id', v=old_id)
+            for tier, table in edge_tables.items()
+        }
+        if any(edge['before_id'] == before and edge['after_id'] == after for edge in edges[level]):
+            fail(409, '这条先修关系已存在')
+        new_edge = dict(before_id=before, after_id=after, kind=kind, reason=reason)
+        edges[level].append(new_edge)
+        edges[level].sort(key=lambda edge: (edge['before_id'], edge['after_id']))
+        endpoints = {edge[key] for edge in edges[level] for key in ('before_id', 'after_id')}
+        try:
+            topological_order(endpoints, edges[level])
+        except ValueError:
+            fail(409, '这条关系会形成循环先修，请核对方向')
+        external = rows(db, """SELECT course_id,name,kind,reason FROM curriculum_external_requirements
+            WHERE version_id=:v ORDER BY course_id,name""", v=old_id)
+        digest = sha256(dump({'edges': edges, 'external': external}).encode()).hexdigest()
+        version = uid()
+        insert(db, 'curriculum_relation_versions', id=version, payload_hash=digest,
+               basis='管理员新增先修关系；'+reason, created_at=now())
+        for tier, table in edge_tables.items():
+            for edge in edges[tier]:
+                insert(db, table, version_id=version, **edge)
+        for item in external:
+            insert(db, 'curriculum_external_requirements', version_id=version, **item)
+        run(db, 'UPDATE curriculum_relation_versions SET active=0 WHERE active=1')
+        run(db, 'UPDATE curriculum_relation_versions SET active=1 WHERE id=:i', i=version)
+        audit(db, user['id'], 'curriculum_prerequisite_added', version, dump({'level': level, **new_edge}))
+    return {'id': version, 'level': level, **new_edge}
+
+
 @router.patch('/resources/{id}')
 def resource_edit(id:str,body:dict,user=Depends(current_user)):
     with transaction() as db:

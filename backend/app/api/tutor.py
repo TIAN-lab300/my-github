@@ -76,13 +76,17 @@ def tutor(cid:str,body:TutorRequest,idempotency_key:str=Header(default=''),user=
         context=None
         if body.assessment_item_id:
             role(user,'student')
-            item=one(db,'''SELECT i.snapshot,a.status,r.selected_option,r.correct FROM learning_assessment_items i
+            item=one(db,'''SELECT i.snapshot,a.status,r.selected_option,r.submitted_text,r.correct FROM learning_assessment_items i
                 JOIN learning_assessments a ON a.id=i.assessment_id LEFT JOIN learning_responses r ON r.item_id=i.id
                 WHERE i.id=:i AND a.student_id=:u AND a.course_id=:c AND i.skill_id=:s''',i=body.assessment_item_id,u=user['id'],c=cid,s=s['id'])
             if not item:fail(404,'该题不属于本人当前课程和知识点')
             if item['status']!='submitted':fail(409,'交卷后才能请求题目讲解','TUTOR_ASSESSMENT_PENDING')
             q=json.loads(item['snapshot'])
             context={'prompt':q['prompt'],'options':json.loads(q['options']),'selected_option':item['selected_option'],'correct':bool(item['correct']),'answer':q['answer'],'explanation':q['explanation']}
+            if q.get('kind')=='fill':
+                context={'prompt':q['prompt'],'submitted_text':item['submitted_text'],'accepted_answers':json.loads(q['options']),
+                         'correct':bool(item['correct']),'explanation':q['explanation']}
+
         sources=evidence(db,user,cid,s['id'],body.mode=='cloud')
         if not sources:fail(409,'缺少本知识点已关联的可用正文'+('或正文未授权云端发送' if body.mode=='cloud' else '')+'，请先补齐资料','TUTOR_EVIDENCE_MISSING')
         config=active_config(db) if body.mode=='cloud' else None

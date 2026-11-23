@@ -70,7 +70,7 @@ def call_model(config,prompt):
 def configs(user=Depends(current_user)):
     role(user,'admin')
     with transaction() as db:
-        records=rows(db,'SELECT id,model,endpoint,status,evaluation,created_at,timeout_seconds,max_tokens,temperature,prompt_version,secret_env FROM model_configs ORDER BY created_at DESC')
+        records=rows(db,'SELECT id,model,endpoint,status,evaluation,created_at,timeout_seconds,max_tokens,temperature,prompt_version,secret_env FROM model_configs WHERE status != :deleted ORDER BY created_at DESC',deleted='deleted')
     for record in records:
         record['key_ready']=bool(os.getenv(record['secret_env']))
     return records
@@ -91,25 +91,40 @@ def create(body:ModelInput,user=Depends(current_user)):
         if 'secret_env' not in body.model_fields_set:values['secret_env']='OPENAI_API_KEY'
     if parsed.hostname=='api.deepseek.com' and 'secret_env' not in body.model_fields_set:values['secret_env']='DEEPSEEK_API_KEY'
     with transaction() as db:
-        id=uid();insert(db,'model_configs',id=id,**values,created_at=now());audit(db,user['id'],'model_registered',id)
+        id=uid()
+        insert(db,'model_configs',id=id,**values,created_at=now())
+        audit(db,user['id'],'model_registered',id)
     return {'id':id}
+
+@router.delete('/admin/model-configs/{id}')
+def delete_config(id:str,user=Depends(current_user)):
+    role(user,'admin')
+    with transaction() as db:
+        c=one(db,'SELECT status FROM model_configs WHERE id=:id',id=id)
+        if not c:
+            fail(404,'模型配置不存在')
+        if c['status']!='deleted':
+            run(db,"UPDATE model_configs SET status='deleted' WHERE id=:id",id=id)
+            audit(db,user['id'],'model_deleted',id,dump({'previous_status':c['status']}))
+    return {'id':id}
+
 
 @router.post('/admin/model-configs/{id}/evaluate')
 def evaluate(id:str,user=Depends(current_user)):
     role(user,'admin')
     with transaction() as db:
         c=one(db,'SELECT * FROM model_configs WHERE id=:id',id=id)
-        if not c: fail(404,'配置不存在')
+        if not c or c['status']=='deleted': fail(404,'配置不存在')
     try:
         result=call_model(c,'请返回 {"ok":true}，用于真实连通性和JSON能力验证。')
     except HTTPException as exc:
         with transaction() as db:
-            run(db,'UPDATE model_configs SET status=:s,evaluation=:e WHERE id=:id',s='active' if c['status']=='active' else 'failed',e=dump({'json_ok':False,'search_verified':False,'error_code':exc.detail.get('code'),'checked_at':now()}),id=id)
+            run(db,"UPDATE model_configs SET status=CASE WHEN status='active' THEN status ELSE :s END,evaluation=:e WHERE id=:id AND status!='deleted'",s='failed',e=dump({'json_ok':False,'search_verified':False,'error_code':exc.detail.get('code'),'checked_at':now()}),id=id)
             audit(db,user['id'],'model_evaluation_failed',id,result='failed')
         raise
     success=result.get('ok') is True
     with transaction() as db:
-        run(db,'UPDATE model_configs SET status=:s,evaluation=:e WHERE id=:id',s='active' if c['status']=='active' else 'approved' if success else 'failed',e=dump({'json_ok':success,'search_verified':False,'checked_at':now()}),id=id)
+        run(db,"UPDATE model_configs SET status=CASE WHEN status='active' THEN status ELSE :s END,evaluation=:e WHERE id=:id AND status!='deleted'",s='approved' if success else 'failed',e=dump({'json_ok':success,'search_verified':False,'checked_at':now()}),id=id)
         audit(db,user['id'],'model_evaluated',id)
     return {'json_ok':success,'search_verified':False,'message':'仅验证JSON连通；未验证联网搜索或完整AI质量集'}
 

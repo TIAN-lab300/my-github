@@ -70,7 +70,7 @@ def _allocate_early(db,student,minutes,due_date,exclude_goal=None,goal_limit=Non
             week=date.fromisoformat(r['local_date']).strftime('%G-%V');goal_week[week]=goal_week.get(week,0)+r['minutes']
     # Actual work replaces reservations upon completion; never double count it.
     for event in actual_events(db,student):
-        day=datetime.fromisoformat(event['created_at']).astimezone(tz).date().isoformat()
+        day=event.get('local_date') or datetime.fromisoformat(event['created_at']).astimezone(tz).date().isoformat()
         add(day,event['minutes'])
         if exclude_goal and event.get('goal_id')==exclude_goal:
             week=date.fromisoformat(day).strftime('%G-%V');goal_week[week]=goal_week.get(week,0)+event['minutes']
@@ -108,7 +108,7 @@ def allocate(db,student,minutes,due_date,exclude_goal=None,goal_limit=None,pace=
         if exclude_goal and r['goal_id']=='project:'+exclude_goal:
             week=date.fromisoformat(r['local_date']).strftime('%G-%V');project_week[week]=project_week.get(week,0)+r['minutes']
     for event in actual_events(db,student):
-        ds=datetime.fromisoformat(event['created_at']).astimezone(tz).date().isoformat();used(ds,event['minutes'])
+        ds=event.get('local_date') or datetime.fromisoformat(event['created_at']).astimezone(tz).date().isoformat();used(ds,event['minutes'])
         if exclude_goal and event.get('goal_id')==exclude_goal:
             week=date.fromisoformat(ds).strftime('%G-%V');project_week[week]=project_week.get(week,0)+event['minutes']
     days=json.loads(budget['days']);slots=[];week_left={}
@@ -142,6 +142,8 @@ def actual_events(db,student,class_id=None):
     if not class_id:
         events+=rows(db,'SELECT c.id,c.minutes,c.created_at,c.item_id AS source_id,p.goal_id FROM checkins c JOIN paths p ON p.id=c.path_id WHERE c.student_id=:u',u=student)
         events+=rows(db,'SELECT id,minutes,created_at,material_link_id AS source_id FROM learning_sessions WHERE student_id=:u',u=student)
+        events+=rows(db,"""SELECT 'personal-time:'||local_date AS id,minutes,created_at,local_date,
+            NULL AS source_id FROM personal_study_time WHERE student_id=:u AND minutes>0""",u=student)
     return events
 
 SKILLS=[{'id':'functions','name':'函数基础','minutes':30,'prerequisites':[]},
@@ -158,3 +160,26 @@ QUESTIONS=[
 
 def public_questions(questions):
     return [{k:v for k,v in q.items() if k not in ('answer','explanation')} for q in questions]
+
+
+def fingerprint(db,student,goal_id):
+    goal=one(db,'SELECT version,skills,class_id FROM goals WHERE id=:id',id=goal_id)
+    user=one(db,'SELECT status,auth_version,role FROM users WHERE id=:id',id=student)
+    budget=one(db,'SELECT version FROM budgets WHERE user_id=:id',id=student)
+    from app.services.planning_rules import graph_snapshot
+    from app.services.course_planning import binding,closure
+    graph,version=graph_snapshot(db,goal_id)
+    cb=binding(db,goal_id,False)
+    if cb:
+        from app.services.curriculum_structure import extend_graph
+        graph=extend_graph(db,cb['course_id'],json.loads(cb['mappings']),graph)
+    required=closure(graph,json.loads(goal['skills']))
+    current=mastery(db,student)
+    diagnosis=one(db,"SELECT id,attempt_id FROM diagnoses WHERE goal_id=:g AND goal_version=:v AND attempt_id IS NOT NULL ORDER BY created_at DESC,rowid DESC LIMIT 1",g=goal_id,v=goal['version'])
+    active=one(db,"SELECT id FROM paths WHERE goal_id=:g AND status='active'",g=goal_id)
+    progress=rows(db,'SELECT item_id,minutes,proportion FROM checkins WHERE path_id=:p ORDER BY item_id',p=active['id']) if active else []
+    project=one(db,'SELECT curriculum_snapshot_id FROM goals WHERE id=:g',g=goal_id)
+    return dump({'goal':goal['version'],'budget':budget['version'],'graph':version,
+                 'identity':user,'diagnosis':diagnosis,'active':active,'progress':progress,
+                 'mastery':{skill:current.get(skill) for skill in required},
+                 'project_scope':project['curriculum_snapshot_id'] if project else None})

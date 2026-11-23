@@ -54,23 +54,49 @@ class Question(BaseModel):
     course_id:str
     skill_id:str
     prompt:str=Field(min_length=1,max_length=4000)
-    options:list[str]=Field(min_length=2,max_length=8)
-    answer:StrictInt
+    kind:Literal['choice','fill']='choice'
+    options:list[str]=Field(min_length=1,max_length=8)
+    answer:StrictInt=0
     explanation:str=Field(min_length=1,max_length=4000)
     phase:Literal['diagnostic','practice','retest']='practice'
     source:str=Field(min_length=1,max_length=2000)
+
+@router.get('/learning/courses/{id}/question-bank')
+def course_question_bank(id:str,user=Depends(current_user)):
+    role(user,'teacher','admin')
+    with transaction() as db:
+        selected=course(db,id)
+        chapters=rows(db,"""SELECT id,title FROM learning_chapters
+            WHERE course_id=:c ORDER BY position,id""",c=id)
+        questions=rows(db,"""SELECT q.id,q.skill_id,s.name AS skill_name,m.chapter_id,
+            q.prompt,q.options,q.answer,q.explanation,q.source,q.phase,q.kind
+            FROM learning_question_versions q
+            JOIN curriculum_catalog_skills s ON s.id=q.skill_id AND s.course_id=q.course_id
+            LEFT JOIN learning_skill_chapters m ON m.skill_id=s.id AND m.course_id=s.course_id
+            WHERE q.course_id=:c AND q.status='published'
+            ORDER BY s.name,q.phase,q.question_id,q.version DESC""",c=id)
+        references=rows(db,"""SELECT id,title,url,note FROM curriculum_course_links
+            WHERE course_id=:c AND platform='BIT-AI' ORDER BY title,id""",c=id)
+    for question in questions:
+        question['options']=json.loads(question['options'])
+    return {'assessment_mode':selected['assessment_mode'],'chapters':chapters,'questions':questions,'references':references}
+
 
 @router.post('/learning/questions',status_code=201)
 def create_question(body:Question,user=Depends(current_user)):
     role(user,'admin')
     if not body.prompt.strip() or not body.explanation.strip() or not body.source.strip() or any(not x.strip() for x in body.options) or len(set(body.options))!=len(body.options) or not 0<=body.answer<len(body.options):fail(422,'题干、选项、答案或解析不合法')
+    if body.kind=='choice' and len(body.options)<2:fail(422,'单选题至少需要两个选项')
+    if body.kind=='fill' and (body.phase=='diagnostic' or body.answer!=0):
+        fail(422,'填空题当前用于课程练习或重测')
     with transaction() as db:
         skill(db,body.course_id,body.skill_id)
         qid=uid();vid=uid()
         insert(db,'learning_questions',id=qid,course_id=body.course_id,owner_id=user['id'],created_at=now())
-        insert(db,'learning_question_versions',id=vid,question_id=qid,course_id=body.course_id,skill_id=body.skill_id,version=1,phase=body.phase,prompt=body.prompt.strip(),options=dump(body.options),answer=body.answer,explanation=body.explanation.strip(),source=body.source,created_at=now())
+        insert(db,'learning_question_versions',id=vid,question_id=qid,course_id=body.course_id,skill_id=body.skill_id,version=1,phase=body.phase,kind=body.kind,prompt=body.prompt.strip(),options=dump(body.options),answer=body.answer,explanation=body.explanation.strip(),source=body.source,created_at=now())
         from app.services.curriculum_governance import check_question
         validation=check_question(db,vid)
+        if validation['status']!='passed':fail(422,'选项或可接受答案格式无效')
         audit(db,user['id'],'learning_question_drafted',vid)
     return {'id':vid,'status':'draft','automatic_validation':validation}
 
@@ -85,7 +111,7 @@ def publish_question(id:str,body:Review,user=Depends(current_user)):
         q=one(db,'SELECT * FROM learning_question_versions WHERE id=:i',i=id)
         if not q or q['status']!='draft':fail(409,'只能发布草稿题目')
         c=course(db,q['course_id'])
-        if c['assessment_mode']=='project_rubric':fail(409,'实践项目不能以选择题作为最终验收')
+        if c['assessment_mode']=='project_rubric' and q['phase']!='practice':fail(409,'实践项目题目仅可用于练习')
         validation=check_question(db,id)
         knowledge=skill(db,q['course_id'],q['skill_id'])
     if validation['status']!='passed':fail(422,'题目未通过自动结构校验','QUESTION_VALIDATION_FAILED')
@@ -158,7 +184,7 @@ def learning_course(id:str,user=Depends(current_user)):
                 s['outdated_materials']=rows(db,"SELECT m.id,m.resource_id,m.resource_version_id,m.locator,r.title,r.current_version,r.status FROM learning_material_links m JOIN resources r ON r.id=m.resource_id WHERE m.skill_id=:s AND r.scope='school' AND m.resource_version_id!=r.current_version",s=s['id'])
             s['question_counts']={p:one(db,"SELECT COUNT(DISTINCT question_id) n FROM learning_question_versions WHERE skill_id=:s AND phase=:p AND status='published'",s=s['id'],p=p)['n'] for p in ('diagnostic','practice','retest')}
         if user['role']=='admin':
-            c['question_drafts']=rows(db,"SELECT id,skill_id,prompt,status,phase,options,answer,explanation,source FROM learning_question_versions WHERE course_id=:c ORDER BY created_at DESC",c=id)
+            c['question_drafts']=rows(db,"SELECT id,skill_id,prompt,status,phase,kind,options,answer,explanation,source FROM learning_question_versions WHERE course_id=:c ORDER BY created_at DESC",c=id)
             for q in c['question_drafts']:q['options']=json.loads(q['options'])
     return c
 
@@ -186,9 +212,12 @@ class Paper(BaseModel):
     skill_ids:list[str]=Field(min_length=1,max_length=30)
     phase:Literal['diagnostic','practice','retest']='practice'
     per_skill:int=Field(default=2,ge=1,le=5)
+    kind:Literal['all','choice','fill']='all'
 
-def available_questions(db,user,course_id,skill_id,phase):
+def available_questions(db,user,course_id,skill_id,phase,kind="all"):
     candidates=rows(db,"SELECT v.* FROM learning_question_versions v WHERE course_id=:c AND skill_id=:s AND phase=:p AND status='published' AND NOT EXISTS (SELECT 1 FROM learning_question_versions newer WHERE newer.question_id=v.question_id AND newer.status='published' AND newer.version>v.version) ORDER BY question_id",c=course_id,s=skill_id,p=phase)
+    if kind!='all':
+        candidates=[question for question in candidates if question['kind']==kind]
     if phase=='retest':
         exposed={r['question_id'] for r in rows(db,'SELECT v.question_id FROM learning_assessment_items i JOIN learning_assessments a ON a.id=i.assessment_id JOIN learning_question_versions v ON v.id=i.question_version_id WHERE a.student_id=:u',u=user['id'])}
         candidates=[q for q in candidates if q['question_id'] not in exposed]
@@ -202,13 +231,13 @@ def available_questions(db,user,course_id,skill_id,phase):
     return [question for question in candidates if usable_question(db,question,phase)]
 
 @router.get('/learning/courses/{id}/assessment-readiness')
-def assessment_readiness(id:str,phase:Literal['diagnostic','practice','retest']='practice',user=Depends(current_user)):
+def assessment_readiness(id:str,phase:Literal['diagnostic','practice','retest']='practice',kind:Literal['all','choice','fill']='all',user=Depends(current_user)):
     role(user,'student')
     with transaction() as db:
         c=course(db,id)
         skills=rows(db,'SELECT id,name FROM curriculum_catalog_skills WHERE course_id=:c ORDER BY id',c=id)
         for s in skills:
-            s['available_count']=len(available_questions(db,user,id,s['id'],phase)) if c['assessment_mode']!='project_rubric' else 0
+            s['available_count']=len(available_questions(db,user,id,s['id'],phase,kind)) if c['assessment_mode']!='project_rubric' or phase=='practice' else 0
     return {'phase':phase,'project_mode':c['assessment_mode']=='project_rubric','skills':skills}
 
 @router.post('/learning/assessments',status_code=201)
@@ -216,11 +245,11 @@ def create_paper(body:Paper,user=Depends(current_user)):
     role(user,'student')
     if len(set(body.skill_ids))!=len(body.skill_ids):fail(422,'知识点不能重复')
     with transaction() as db:
-        if course(db,body.course_id)['assessment_mode']=='project_rubric':fail(409,'该课程以项目成果及教师量规评价，不能生成替代验收的选择题试卷')
+        if course(db,body.course_id)['assessment_mode']=='project_rubric' and body.phase!='practice':fail(409,'该课程仅开放辅助练习，项目成果仍按教师量规验收')
         chosen=[];missing=[]
         for sid in body.skill_ids:
             s=skill(db,body.course_id,sid)
-            candidates=available_questions(db,user,body.course_id,sid,body.phase)
+            candidates=available_questions(db,user,body.course_id,sid,body.phase,body.kind)
             if len(candidates)<body.per_skill:missing.append(f"{s['name']}（可用{len(candidates)}题，需要{body.per_skill}题）")
             chosen+=candidates[:body.per_skill]
         if missing:fail(409,'无法组卷：'+ '；'.join(missing)+'。请减少题数、选择其他知识点，或请管理员补齐并发布对应用途题目；重测排除已见题。','QUESTION_COVERAGE_GAP')
@@ -239,8 +268,14 @@ def paper(id:str,user=Depends(current_user)):
         a=owned(db,user,id);items=rows(db,'SELECT * FROM learning_assessment_items WHERE assessment_id=:i ORDER BY position',i=id)
         a['questions']=[]
         for item in items:
-            q=json.loads(item['snapshot']);public={'id':item['id'],'skill_id':item['skill_id'],'prompt':q['prompt'],'options':json.loads(q['options'])}
-            if a['status']=='submitted':public.update(answer=q['answer'],explanation=q['explanation'],source=q['source'])
+            q=json.loads(item['snapshot'])
+            kind=q.get('kind','choice')
+            options=json.loads(q['options'])
+            public={'id':item['id'],'skill_id':item['skill_id'],'prompt':q['prompt'],'kind':kind,
+                    'options':options if kind=='choice' else []}
+            if a['status']=='submitted':
+                public.update(answer=q['answer'],explanation=q['explanation'],source=q['source'])
+                if kind=='fill':public['accepted_answers']=options
             a['questions'].append(public)
         a['draft_answers']=json.loads(a['draft_answers'])
         if a['status']=='submitted':
@@ -249,13 +284,21 @@ def paper(id:str,user=Depends(current_user)):
     return a
 
 class Answers(BaseModel):
-    answers:dict[str,StrictInt]
+    answers:dict[str,StrictInt|str]
 
 def validate_answers(items,answers,partial=False):
     ids={i['id'] for i in items}
     if not set(answers)<=ids or (not partial and set(answers)!=ids):fail(422,'请完成所有题目，不能提交额外题号')
     for item in items:
-        if item['id'] in answers and not 0<=answers[item['id']]<len(json.loads(json.loads(item['snapshot'])['options'])):fail(422,'选项超出范围')
+        if item['id'] not in answers:continue
+        value=answers[item['id']]
+        q=json.loads(item['snapshot'])
+        if q.get('kind')=='fill':
+            from app.services.curriculum_governance import normalize_fill_answer
+            if not isinstance(value,str) or len(value)>200 or (not partial and not normalize_fill_answer(value)):
+                fail(422,'请填写不超过200字的答案')
+        elif type(value) is not int or not 0<=value<len(json.loads(q['options'])):
+            fail(422,'选项超出范围')
 
 @router.put('/learning/assessments/{id}/draft')
 def save_draft(id:str,body:Answers,user=Depends(current_user)):
@@ -277,14 +320,23 @@ def submit(id:str,body:Answers,user=Depends(current_user)):
         for item in items:
             q=one(db,'SELECT status FROM learning_question_versions WHERE id=:i',i=item['question_version_id'])
             if not q or q['status']!='published':fail(409,'试卷中存在停用题目，请重新组卷')
-            snapshot=json.loads(item['snapshot']);correct=int(body.answers[item['id']]==snapshot['answer'])
-            insert(db,'learning_responses',item_id=item['id'],selected_option=body.answers[item['id']],correct=correct);groups[item['skill_id']].append(correct)
+            snapshot=json.loads(item['snapshot'])
+            value=body.answers[item['id']]
+            text=value if snapshot.get('kind')=='fill' else None
+            if text is not None:
+                from app.services.curriculum_governance import normalize_fill_answer
+                correct=int(normalize_fill_answer(text) in {normalize_fill_answer(answer) for answer in json.loads(snapshot['options'])})
+            else:
+                correct=int(value==snapshot['answer'])
+            insert(db,'learning_responses',item_id=item['id'],selected_option=-1 if text is not None else value,
+                   submitted_text=text,correct=correct)
+            groups[item['skill_id']].append(correct)
         for sid,values in groups.items():
             old=one(db,'SELECT e.probability,e.evidence_count FROM learning_skill_evaluations e JOIN learning_assessments a ON a.id=e.assessment_id WHERE a.student_id=:u AND e.skill_id=:s ORDER BY a.submitted_at DESC,a.rowid DESC LIMIT 1',u=user['id'],s=sid)
             probability=old['probability'] if old else .2
             for correct in values:probability=bkt(probability,bool(correct))
             insert(db,'learning_skill_evaluations',assessment_id=id,skill_id=sid,correct_count=sum(values),total_count=len(values),probability=probability,evidence_count=(old['evidence_count'] if old else 0)+len(values))
-        correct=sum(sum(v) for v in groups.values());insert(db,'learning_evaluations',assessment_id=id,correct_count=correct,total_count=len(items),score=100*correct/len(items),rule_version='single-choice-v1/bkt-v1',created_at=now())
+        correct=sum(sum(v) for v in groups.values());insert(db,'learning_evaluations',assessment_id=id,correct_count=correct,total_count=len(items),score=100*correct/len(items),rule_version='objective-v2/bkt-v1' if any(json.loads(item['snapshot']).get('kind')=='fill' for item in items) else 'single-choice-v1/bkt-v1',created_at=now())
         run(db,"UPDATE learning_assessments SET status='submitted',draft_answers=:a,submitted_at=:t WHERE id=:i",a=dump(body.answers),t=now(),i=id)
         audit(db,user['id'],'learning_assessment_submitted',id)
         from app.services.course_planning import sync_assessment

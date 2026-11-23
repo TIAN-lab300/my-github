@@ -96,10 +96,10 @@ def search_status():
     return {'provider':provider,'configured':bool(os.getenv(key_name)) and provider in ('tavily','dashscope')}
 
 
-def search_web(query):
+def search_web(query, *, timeout=60.0):
     status=search_status()
     if not status['configured']:raise ValueError('实时搜索尚未配置，请联系管理员配置搜索服务')
-    with httpx.Client(timeout=httpx.Timeout(60.0,connect=10.0),follow_redirects=False) as client:
+    with httpx.Client(timeout=httpx.Timeout(timeout,connect=min(10.0,timeout)),follow_redirects=False) as client:
         if status['provider']=='dashscope':
             response=client.post('https://dashscope.aliyuncs.com/api/v1/services/aigc/text-generation/generation',
                 headers={'Authorization':'Bearer '+os.environ['DASHSCOPE_API_KEY']},

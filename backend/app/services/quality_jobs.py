@@ -32,7 +32,7 @@ def prepare_job(config,actor):
     import os
     with transaction() as db:
         c=one(db,'SELECT * FROM model_configs WHERE id=:c',c=config)
-        if not c:fail(404,'模型配置不存在')
+        if not c or c['status']=='deleted':fail(404,'模型配置不存在')
         if not os.getenv(c['secret_env']):fail(409,'当前服务进程缺少模型密钥，请通过云端启动脚本启动','MODEL_KEY_MISSING')
         for file in folder().glob('*.job.json'):
             job=json.loads(file.read_text(encoding='utf-8'))

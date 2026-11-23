@@ -1,68 +1,120 @@
 import {useEffect,useState} from 'react';
 import {api} from './api';
-const initial=[{id:'functions',name:'函数基础',minutes:30},{id:'recursion',name:'递归',minutes:45},{id:'stack',name:'调用栈',minutes:45}];
+
+type Node = {id:string; name:string};
+type Course = Node & {skills:Node[]};
+type Level = 'course'|'skill';
+type Edge = {before_id:string; after_id?:string; before_name?:string; name?:string; kind:string; reason:string};
+type Relations = {course_prerequisites:Edge[]; skill_prerequisites:Edge[]};
+
 export function GraphManager(){
- const [resources,setResources]=useState<any[]>([]);
- const [advanced,setAdvanced]=useState('');
- const [nodes,setNodes]=useState(initial);
- const [edges,setEdges]=useState<string[][]>([['functions','recursion'],['recursion','stack']]);
- const [versions,setVersions]=useState<any[]>([]);
+ const [view,setView]=useState<Level|'add'>('course');
+ const [level,setLevel]=useState<Level>('course');
+ const [courses,setCourses]=useState<Course[]>([]);
+ const [courseId,setCourseId]=useState('');
+ const [skillId,setSkillId]=useState('');
+ const [beforeId,setBeforeId]=useState('');
+ const [relations,setRelations]=useState<Relations|null>(null);
+ const [error,setError]=useState('');
  const [message,setMessage]=useState('');
  const [busy,setBusy]=useState(false);
- const [view,setView]=useState<'overview'|'edit'|'versions'>('overview');
- const [selectedNode,setSelectedNode]=useState('');
- const active=versions.find(v=>v.active);
- const displayNodes:typeof initial=active?(typeof active.nodes==='string'?JSON.parse(active.nodes):active.nodes):initial;
- const displayEdges:string[][]=active?(typeof active.edges==='string'?JSON.parse(active.edges):active.edges):[['functions','recursion'],['recursion','stack']];
- const currentNode=displayNodes.find(node=>node.id===selectedNode)||displayNodes[0];
- const priorNodes=displayNodes.filter(node=>displayEdges.some(([before,after])=>before===node.id&&after===currentNode?.id));
- const nextNodes=displayNodes.filter(node=>displayEdges.some(([before,after])=>after===node.id&&before===currentNode?.id));
- async function load(){setVersions(await api('/admin/graphs'))}
- useEffect(()=>{load().catch(e=>setMessage(e.message));api<any[]>('/resources').then(setResources).catch(e=>setMessage(e.message))},[]);
- return <section className="card graph-manager"><h2>版本化知识图谱</h2>
+ const course=courses.find(item=>item.id===courseId);
+ const skill=course?.skills.find(item=>item.id===skillId);
+ const selectedLevel=view==='add'?level:view;
+ const targetId=selectedLevel==='course'?courseId:skillId;
+ const available=(selectedLevel==='course'?courses:course?.skills||[]).filter(item=>item.id!==targetId);
+ const skillGroups=(course?.skills||[]).filter(item=>!skillId||item.id===skillId).map(item=>({
+  id:item.id,title:item.name,edges:relations?.skill_prerequisites.filter(edge=>edge.after_id===item.id)||[]
+ })).filter(group=>group.edges.length);
+ const groups=view==='course'
+  ? [{id:courseId,title:'先学哪些课程',edges:relations?.course_prerequisites||[]}]
+  : skillGroups;
+
+ useEffect(()=>{
+  let current=true;
+  api<{courses:Course[]}>('/curriculum/catalog').then(({courses})=>{
+   if(!current)return;
+   setCourses(courses);setCourseId(courses[0]?.id||'');
+  }).catch(e=>{if(current)setError(e.message)});
+  return ()=>{current=false};
+ },[]);
+ useEffect(()=>{
+  if(!courseId||view==='add')return;
+  let current=true;
+  api<Relations>('/learning/courses/'+encodeURIComponent(courseId)+'/structure').then(value=>{
+   if(current)setRelations(value);
+  }).catch(e=>{if(current)setError(e.message)});
+  return ()=>{current=false};
+ },[courseId,view]);
+
+ function changeView(next:Level|'add'){
+  setView(next);setRelations(null);setSkillId('');setBeforeId('');setError('');setMessage('');
+ }
+
+ return <section className="card graph-manager">
+  <h2>知识图谱</h2>
   <nav className="graph-navigation" aria-label="知识图谱工作区">
-   <button type="button" aria-pressed={view==='overview'} onClick={()=>setView('overview')}>关系预览</button>
-   <button type="button" aria-pressed={view==='edit'} onClick={()=>setView('edit')}>编辑图谱</button>
-   <button type="button" aria-pressed={view==='versions'} onClick={()=>setView('versions')}>版本管理</button>
+   <button type="button" disabled={busy} aria-pressed={view==='course'} onClick={()=>{if(view!=='course')changeView('course')}}>课程先修</button>
+   <button type="button" disabled={busy} aria-pressed={view==='skill'} onClick={()=>{if(view!=='skill')changeView('skill')}}>知识点先修</button>
+   <button type="button" disabled={busy} aria-pressed={view==='add'} onClick={()=>{if(view!=='add')changeView('add')}}>增加先修关系</button>
   </nav>
-  {message&&<p role="status">{message}</p>}
-  {view==='overview'&&<div className="graph-overview">
-   <p className="muted">{active?'当前版本 '+active.id.slice(0,8):'预设图谱'} · {displayNodes.length} 个知识点 · {displayEdges.length} 条先修关系</p>
-   <div className="graph-preview-layout">
-    <div className="graph-preview-nodes" aria-label="知识点">
-     {displayNodes.map(node=><button key={node.id} aria-pressed={currentNode?.id===node.id} onClick={()=>setSelectedNode(node.id)}>{node.name}</button>)}
-    </div>
-    {currentNode&&<div className="graph-preview-detail"><h3>{currentNode.name}</h3>
-     <p>先修知识点：{priorNodes.map(node=>node.name).join('、')||'无'}</p>
-     <p>后续知识点：{nextNodes.map(node=>node.name).join('、')||'无'}</p>
-    </div>}
+  <section className="course-graph" aria-label={view==='add'?'增加先修关系':view==='course'?'课程先修关系':'知识点先修关系'}>
+   {error&&<p role="alert">{error}</p>}
+   {message&&<p role="status">{message}</p>}
+   <div className="course-graph-controls">
+    {view==='add'&&<label className="field">关系层级<select value={level} disabled={busy} onChange={e=>{setLevel(e.target.value as Level);setBeforeId('')}}>
+     <option value="course">课程先修</option><option value="skill">知识点先修</option>
+    </select></label>}
+    <label className="field">{selectedLevel==='course'?'目标课程':'所属课程'}<select value={courseId} disabled={busy} onChange={e=>{
+     const next=courses.find(item=>item.id===e.target.value);
+     setCourseId(e.target.value);setSkillId(view==='add'?(next?.skills[0]?.id||''):'');setBeforeId('');setRelations(null);setError('');
+    }}>
+     {!courses.length&&<option value="">暂无可选课程</option>}
+     {courses.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}
+    </select></label>
+    {selectedLevel==='skill'&&<label className="field">目标知识点<select value={skillId} disabled={busy} onChange={e=>{setSkillId(e.target.value);setBeforeId('')}}>
+     {view==='skill'?<option value="">全部有先修的知识点</option>:<option value="">{course?.skills.length?'请选择':'暂无知识点'}</option>}
+     {course?.skills.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}
+    </select></label>}
    </div>
-  </div>}
-  {view==='edit'&&<>
-  <form onSubmit={async e=>{e.preventDefault();setBusy(true);try{await api('/admin/graphs','POST',{nodes,edges});setMessage('图谱版本已登记，核对后可启用');await load()}catch(e){setMessage((e as Error).message)}finally{setBusy(false)}}}>
-   <div className="graph-node-grid">{nodes.map((node,index)=><fieldset className="graph-node" key={node.id}><legend>{node.name}</legend>
-    <label>预计分钟<input type="number" min={1} required value={node.minutes} onChange={e=>setNodes(nodes.map((n,i)=>i===index?{...n,minutes:Number(e.target.value)}:n))}/></label>
-    <p>必须先学习</p><div className="graph-options">{nodes.filter(n=>n.id!==node.id).map(before=><label key={before.id}><input type="checkbox" checked={edges.some(e=>e[0]===before.id&&e[1]===node.id)} onChange={e=>setEdges(e.target.checked?[...edges,[before.id,node.id]]:edges.filter(edge=>!(edge[0]===before.id&&edge[1]===node.id)))}/>{before.name}</label>)}</div>
-   </fieldset>)}</div>
-   <button disabled={busy}>保存图谱版本</button>
-  </form>
-  <details><summary>根据授权资料生成新主题草稿</summary>
-   <form onSubmit={async event=>{event.preventDefault();const form=new FormData(event.currentTarget);setBusy(true);try{const result:any=await api('/admin/graphs/generate','POST',{goal:form.get('goal'),resource_ids:form.getAll('resource_ids')});setMessage('图谱与题库草稿已生成，请逐题核对后启用 '+result.id);await load()}catch(error){setMessage((error as Error).message)}finally{setBusy(false)}}}>
-    <label>主题目标<input name="goal" required maxLength={200}/></label>
-    <fieldset className="graph-options graph-sources"><legend>选择已授权云端处理的来源</legend>{resources.filter(item=>item.cloud_allowed&&item.parse_status==='ready').map(item=><label key={item.id}><input type="checkbox" name="resource_ids" value={item.id}/>{item.title}</label>)}</fieldset>
-    <button disabled={busy}>生成待审核草稿</button>
-   </form>
-  </details>
-  <details open={!!advanced}><summary>登记新主题与独立题库</summary><p>新主题需填写nodes和edges。每个节点提供diagnostic_questions、retest_questions、practice_questions三套不同题目，题目含id、skill、prompt、options、answer和explanation。登记后请核对，再启用。</p>
-   <form onSubmit={async event=>{event.preventDefault();setBusy(true);try{await api('/admin/graphs','POST',JSON.parse(advanced));setMessage('新主题草稿已登记，请审核后启用');await load()}catch(error){setMessage((error as Error).message)}finally{setBusy(false)}}}>
-    <label>图谱与题库JSON<textarea value={advanced} onChange={event=>setAdvanced(event.target.value)} required rows={16}/></label><button disabled={busy}>登记主题草稿</button>
-   </form>
-  </details>
-  </>}
-  {view==='versions'&&!versions.length&&<p>暂无已登记版本。</p>}
-  {view==='versions'&&versions.map(v=><section className="graph-version" key={v.id}><p>图谱版本 {v.id.slice(0,8)} · {new Date(v.created_at).toLocaleString()} · {v.active?'已启用':'已登记'}</p>
-   <button disabled={busy} onClick={()=>{setAdvanced(JSON.stringify({nodes:typeof v.nodes==='string'?JSON.parse(v.nodes):v.nodes,edges:typeof v.edges==='string'?JSON.parse(v.edges):v.edges},null,2));setView('edit')}}>查看图谱与题库</button>
-   <button disabled={busy||!!v.active} onClick={async()=>{if(!confirm('启用此版本将使旧候选需要重新评估，确认？'))return;setBusy(true);try{await api('/admin/graphs/'+v.id+'/activate','POST');setMessage('图谱已启用，新规划将使用该版本');await load()}catch(e){setMessage((e as Error).message)}finally{setBusy(false)}}}>启用图谱版本</button>
-  </section>)}
+   {view==='add'?<form className="course-graph-controls" onSubmit={async e=>{
+    e.preventDefault();
+    if(!beforeId||!targetId||busy)return;
+    const form=e.currentTarget;
+    const values=new FormData(form);
+    setBusy(true);setError('');setMessage('');
+    try{
+     await api('/admin/curriculum/prerequisites','POST',{level,before_id:beforeId,after_id:targetId,kind:values.get('kind'),reason:values.get('reason')});
+     setBeforeId('');form.reset();setMessage('已添加先修关系，可在对应的先修页查看。');
+    }catch(e){setError((e as Error).message)}finally{setBusy(false)}
+   }}>
+    <label className="field">{level==='course'?'先修课程':'先修知识点'}<select value={beforeId} disabled={busy} onChange={e=>setBeforeId(e.target.value)} required>
+     <option value="">请选择</option>{available.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}
+    </select></label>
+    <label className="field">关系类型<select name="kind" defaultValue="recommended" disabled={busy}><option value="recommended">建议先修</option><option value="required">必需先修</option></select></label>
+    <label className="field">添加依据<textarea name="reason" required maxLength={1000} disabled={busy}/></label>
+    <button className="primary" disabled={busy||!beforeId||!targetId}>保存先修关系</button>
+   </form>:<>
+    {courseId&&!relations&&!error&&<p role="status">正在读取先修关系…</p>}
+    {relations&&<>
+     <h3 className="graph-course-title">{view==='course'?course?.name:skill?.name||course?.name}</h3>
+     {view==='skill'&&<p className="muted">本课已登记 {relations.skill_prerequisites.length} 条知识点先修关系</p>}
+     {view==='skill'&&!groups.length&&<p className="muted">{skillId&&relations.skill_prerequisites.length
+      ?'该知识点暂无直接先修。选择「全部有先修的知识点」可查看本课已登记的关系。'
+      :'本课暂无已登记的知识点先修。'}</p>}
+     {groups.map(group=><div className="graph-relationship-section" key={group.id}>
+      <h4>{group.title}</h4>
+      {group.edges.length?<ul className="graph-relation-grid">{group.edges.map(edge=>{
+       const required=edge.kind==='required';
+       return <li key={edge.before_id} className={'graph-relation-card relation-'+(required?'required':'recommended')}>
+        <small>{required?'必需先修':'建议先修'}</small>
+        <strong>{edge.name||edge.before_name}</strong>
+        {edge.reason&&<details><summary>查看依据</summary><p>{edge.reason}</p></details>}
+       </li>;
+      })}</ul>:<p className="muted">暂无已登记的先修课程。</p>}
+     </div>)}
+    </>}
+   </>}
+  </section>
  </section>
 }

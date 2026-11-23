@@ -4,10 +4,12 @@ from app.core.db import transaction,one,rows,run,audit,touch,dump
 from app.core.security import goal_access,fail
 
 
-def delete_archived(ident,user):
+def delete_archived(ident,user,allow_project=False):
     with transaction() as db:
         goal=goal_access(db,user,ident)
-        if goal['status']!='archived':fail(409,'请先归档目标，再删除')
+        context=one(db,'SELECT graph_version,analysis FROM project_goal_contexts WHERE goal_id=:g',g=ident)
+        project=bool(context and json.loads(context['analysis']).get('goal_type','project')=='project')
+        if goal['status']!='archived' and not (allow_project and project):fail(409,'请先归档目标，再删除')
         if one(db,"SELECT id FROM agent_runs WHERE goal_id=:g AND status='running'",g=ident):
             fail(409,'该目标仍有运行处理中，请结束运行后再删除')
         run(db,'DELETE FROM project_delivery_reviews WHERE delivery_id IN (SELECT d.id FROM project_deliveries d JOIN project_milestones m ON m.id=d.milestone_id WHERE m.goal_id=:g)',g=ident)
@@ -31,7 +33,6 @@ def delete_archived(ident,user):
         run(db,'DELETE FROM goal_revisions WHERE goal_id=:g',g=ident)
         run(db,'DELETE FROM course_goal_bindings WHERE goal_id=:g',g=ident)
         run(db,'DELETE FROM goal_curriculum_dependencies WHERE goal_id=:g',g=ident)
-        context=one(db,'SELECT graph_version FROM project_goal_contexts WHERE goal_id=:g',g=ident)
         run(db,'DELETE FROM project_goal_contexts WHERE goal_id=:g',g=ident)
         run(db,'DELETE FROM project_goal_proposals WHERE confirmed_goal_id=:g',g=ident)
         # Scored attempts may also support other goals/course evidence; detach rather than erase them.

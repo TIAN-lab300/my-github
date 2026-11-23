@@ -37,7 +37,6 @@ def save_draft(body:dict,user=Depends(current_user)):
         existing=one(db,'SELECT * FROM project_goal_proposals WHERE id=:i AND student_id=:u',i=body.get('draft_id',''),u=user['id']) if body.get('draft_id') else None
         if body.get('draft_id') and not existing:fail(404,'草稿不存在')
         if existing and existing['confirmed_goal_id']:fail(409,'该草稿已确认为目标，请新建草稿')
-        if not existing:service.require_draft_slot(db,user['id'])
         prior=json.loads(existing['analysis']) if existing else {}
         unchanged=bool(existing and existing['description']==description.strip())
         if existing and mode is not None and existing['mode']!='draft' and mode!=existing['mode']:unchanged=False
@@ -103,7 +102,6 @@ def interpret(body:dict,user=Depends(current_user)):
         existing=one(db,'SELECT * FROM project_goal_proposals WHERE id=:i AND student_id=:u',i=body.get('draft_id',''),u=user['id']) if body.get('draft_id') else None
         if body.get('draft_id') and not existing:fail(404,'草稿不存在')
         if existing and existing['confirmed_goal_id']:fail(409,'目标已确认，请新建草稿')
-        if not existing:service.require_draft_slot(db,user['id'])
         expected_version=json.loads(existing['analysis']).get('draft_version',0) if existing else 0
     analysis,config_id=service.interpret(text.strip(),body.get('mode','cloud'),body.get('cloud_consent'),body.get('skill_ids'))
     with transaction() as db:
@@ -113,7 +111,6 @@ def interpret(body:dict,user=Depends(current_user)):
             analysis.update(draft_settings=json.loads(current['analysis']).get('draft_settings',{}),draft_version=expected_version+1)
             ident=existing['id'];run(db,'UPDATE project_goal_proposals SET description=:d,mode=:m,analysis=:a,model_config_id=:c WHERE id=:i',d=text.strip(),m=analysis['mode'],a=dump(analysis),c=config_id,i=ident)
         else:
-            service.require_draft_slot(db,user['id'])
             ident=uid();insert(db,'project_goal_proposals',id=ident,student_id=user['id'],description=text.strip(),mode=analysis['mode'],model_config_id=config_id,analysis=dump(analysis),created_at=now())
         audit(db,user['id'],'engineering_goal_interpreted',ident,dump({'mode':analysis['mode'],'model_called':analysis['model_called']}))
     return {'id':ident,**analysis}

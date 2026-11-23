@@ -27,7 +27,7 @@ export function QuestionBank({role}:{role:'admin'|'teacher'}) {
     }
     const visible = records.filter(r=>(!skill||r.content.skill===skill)&&(!status||r.status===status)&&(!purpose||r.content.purpose===purpose));
     return <section className="card">
-        <h2>题库与审核</h2>
+        <h2>{role==='admin'?'教师出题审核':'教师题库'}</h2>
         <p>发布后供学生测验使用。修改发布内容需建立新版本，历史测验保留原题。</p>
         {message&&<p role="status" className="notice">{message}</p>}
         <div className="actions">
@@ -53,6 +53,7 @@ export function QuestionBank({role}:{role:'admin'|'teacher'}) {
             <button disabled={busy}>保存草稿</button><button type="button" onClick={()=>setEditor(null)}>取消编辑</button>
         </form>}
         <p>共 {visible.length} 个版本</p>
+        {!busy&&visible.length===0&&<p className="muted">{records.length?'没有符合筛选条件的题目版本。':role==='admin'?'暂无教师出题记录。教师提交草稿后，待审核题目会出现「审核通过」和「驳回」操作。课程知识库的已发布题目可在课程详情中查看。':'暂无题目。可以新建题目并提交审核。'}</p>}
         {visible.map(record=><article className="card" key={record.id}>
             <h3>{record.content.prompt}</h3><p>{record.content.skill} · 版本 {record.version} · {statuses[record.status]} · {record.content.group}</p>
             <ol>{record.content.options.map((option:string,i:number)=><li key={i}>{option}{String(i)===record.content.answer?'（正确答案）':''}</li>)}</ol>
