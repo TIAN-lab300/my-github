@@ -234,6 +234,8 @@ def time_variance(db,student,path):
     current_path=rows(db,'SELECT minutes,created_at FROM checkins WHERE path_id=:p',p=path['id'])
     actual=sum(event['minutes'] for event in current_path
                if datetime.fromisoformat(event['created_at']).astimezone(zone).date().isoformat()==today)
+    daily=one(db,'SELECT COALESCE(SUM(minutes),0) AS n FROM path_daily_study WHERE path_id=:p AND local_date=:d',p=path['id'],d=today)
+    actual+=daily['n']
     if not actual:
         active=one(db,"SELECT count(*) AS n FROM paths WHERE student_id=:u AND status='active'",u=student)
         if active['n']==1:
@@ -271,6 +273,8 @@ def auto_replan_once():
             snapshot=json.loads(active['validation']).get('budget_snapshot',{})
             budget=one(db,'SELECT version FROM budgets WHERE user_id=:u',u=ctx['student_id'])
             if not time_variance(db,ctx['student_id'],active) and snapshot.get('version')==budget['version']:
+                continue
+            if one(db,'SELECT id FROM path_daily_study WHERE path_id=:p AND attempt_id IS NULL',p=active['id']):
                 continue
             key=event_key(db,ctx['goal_id'])
             if key==ctx['auto_last_key'] or key==json.loads(active['validation']).get('project_event_key'):continue

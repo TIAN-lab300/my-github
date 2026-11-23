@@ -10,7 +10,7 @@ function completedTimeComparison(planned:number, actual:number){
  if(difference===0)return '与计划一致';
  return '比计划'+(difference>0?'多':'少')+Math.abs(difference)+'分钟';
 }
-export function PlanningDetails({path,onChanged,onPractice}:{path:any;onChanged:()=>void;onPractice:(value:any)=>void}){
+export function PlanningDetails({path,onChanged}:{path:any;onChanged:()=>void}){
  const [message,setMessage]=useState('');
  const [busy,setBusy]=useState(false);
  const validation=path.validation;
@@ -81,7 +81,6 @@ export function PlanningDetails({path,onChanged,onPractice}:{path:any;onChanged:
   {path.remediations?.map((item:any)=><section className="card" key={item.id}><h3>独立补强 · {item.name}</h3>
    {item.instructions&&<p style={{whiteSpace:'pre-line'}}>{item.instructions}</p>}
    {item.citations?.map((c:any)=><details key={c.version_id}><summary>查看本项引用的教材片段</summary><p style={{whiteSpace:'pre-line'}}>{c.excerpt||'请在路径来源中查看该版本。'}</p></details>)}
-   {path.status==='pending_acceptance'&&!path.requires_refresh&&validation.previous&&item.source_item_id&&!item.locked&&<><p>可以先在原活动路径复测，系统按题库现状领取一道未见题或继续未完成的测验。若缺题，可先做上面的教材练习。提交后请重新生成预览。</p><button disabled={busy} onClick={async()=>{setBusy(true);setMessage('');try{await api('/paths/'+validation.previous+'/items/'+item.source_item_id+'/retests','POST');onPractice({path_id:validation.previous,item_id:item.source_item_id})}catch(e){setMessage((e as Error).message)}finally{setBusy(false)}}}>领取原任务复测题</button></>}
    <p>来源任务 {item.source_item_id} · {item.minutes}分钟 · {item.locked?'先修未达标':'可学习'}</p>
    {item.checkin&&<p>已记录 {item.checkin.minutes} 分钟 · 本版已完成 {shiftDecimal(item.checkin.proportion,2)}%</p>}
    {path.status==='active'&&!item.locked&&<>
@@ -99,7 +98,7 @@ export function PlanningDetails({path,onChanged,onPractice}:{path:any;onChanged:
      <label>本版补强完成百分比<input name="percent" type="number" step="any" min={shiftDecimal(item.checkin?.proportion??0,2)} max={100} placeholder="例如 50" defaultValue={item.checkin?shiftDecimal(item.checkin.proportion,2):''} required/></label>
      <button disabled={busy}>保存补强进度</button>
     </form>}
-    <button disabled={busy} onClick={async()=>{setBusy(true);try{onPractice({path_id:path.id,item_id:item.id})}catch(e){setMessage((e as Error).message)}finally{setBusy(false)}}}>补强知识测验</button></>}
+   </>}
   </section>)}
  </section>
 }

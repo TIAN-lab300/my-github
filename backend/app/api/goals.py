@@ -13,6 +13,7 @@ from app.services.topic_bank import question_bank,keywords,PRACTICE
 from app.services.planning_rules import graph_snapshot
 
 router=APIRouter()
+from app.services import path_daily_study
 
 def question_snapshot(bank,version):
     return [q if q.get('course_question_version_id') else {**q,'version':version,'rule_version':'assessment-v1','source':{'kind':'curated' if version in ('curated-v1','diagnostic-v1','equivalent-v1') else 'reviewed_graph','id':'zhixing-'+q['id'],'license':'项目自编题' if version in ('curated-v1','diagnostic-v1','equivalent-v1') else '经管理员审核的图谱题库，来源见图谱版本'}} for q in bank]
@@ -624,3 +625,25 @@ def delete_plan(id:str,user=Depends(current_user)):
         touch(db,user['id'])
         audit(db,user['id'],'learning_plan_deleted',id)
     return {'ok':True}
+
+
+@router.get('/paths/{id}/daily-study')
+def daily_study_list(id:str,user=Depends(current_user)):
+    return path_daily_study.listing(id,user)
+
+
+@router.post('/paths/{id}/daily-study')
+def daily_study_save(id:str,body:path_daily_study.DailyStudyInput,user=Depends(current_user)):
+    return path_daily_study.record(id,body,user)
+
+
+@router.post('/paths/{id}/daily-study/{record}/submit')
+def daily_study_submit(id:str,record:str,body:dict,background:BackgroundTasks,user=Depends(current_user)):
+    result,replan=path_daily_study.submit(id,record,body.get('answers'),user)
+    if replan:
+        goal_id,engine=replan
+        try:
+            result['replan']=queue_run(goal_id,'replan',background,'daily-study:'+record,user,engine)
+        except HTTPException as exc:
+            result['replan_message']=exc.detail.get('message',str(exc.detail)) if isinstance(exc.detail,dict) else str(exc.detail)
+    return result

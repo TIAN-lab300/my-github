@@ -141,6 +141,8 @@ def actual_events(db,student,class_id=None):
     events+=rows(db,'SELECT id,minutes,created_at,source_id,goal_id FROM project_worklogs WHERE student_id=:u'+suffix,**args)
     if not class_id:
         events+=rows(db,'SELECT c.id,c.minutes,c.created_at,c.item_id AS source_id,p.goal_id FROM checkins c JOIN paths p ON p.id=c.path_id WHERE c.student_id=:u',u=student)
+        events+=rows(db,'''SELECT d.id,d.minutes,d.local_date,d.created_at,d.item_id AS source_id,p.goal_id
+            FROM path_daily_study d JOIN paths p ON p.id=d.path_id WHERE d.student_id=:u''',u=student)
         events+=rows(db,'SELECT id,minutes,created_at,material_link_id AS source_id FROM learning_sessions WHERE student_id=:u',u=student)
         events+=rows(db,"""SELECT 'personal-time:'||local_date AS id,minutes,created_at,local_date,
             NULL AS source_id FROM personal_study_time WHERE student_id=:u AND minutes>0""",u=student)
@@ -177,9 +179,11 @@ def fingerprint(db,student,goal_id):
     current=mastery(db,student)
     diagnosis=one(db,"SELECT id,attempt_id FROM diagnoses WHERE goal_id=:g AND goal_version=:v AND attempt_id IS NOT NULL ORDER BY created_at DESC,rowid DESC LIMIT 1",g=goal_id,v=goal['version'])
     active=one(db,"SELECT id FROM paths WHERE goal_id=:g AND status='active'",g=goal_id)
+    daily_progress=rows(db,'''SELECT d.id,d.minutes,d.local_date,d.attempt_id FROM path_daily_study d
+        JOIN paths p ON p.id=d.path_id WHERE p.goal_id=:g ORDER BY d.id''',g=goal_id)
     progress=rows(db,'SELECT item_id,minutes,proportion FROM checkins WHERE path_id=:p ORDER BY item_id',p=active['id']) if active else []
     project=one(db,'SELECT curriculum_snapshot_id FROM goals WHERE id=:g',g=goal_id)
     return dump({'goal':goal['version'],'budget':budget['version'],'graph':version,
-                 'identity':user,'diagnosis':diagnosis,'active':active,'progress':progress,
+                 'identity':user,'diagnosis':diagnosis,'active':active,'progress':progress,'daily_progress':daily_progress,
                  'mastery':{skill:current.get(skill) for skill in required},
                  'project_scope':project['curriculum_snapshot_id'] if project else None})

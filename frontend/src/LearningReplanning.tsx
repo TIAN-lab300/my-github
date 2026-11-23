@@ -1,5 +1,6 @@
+import {DailyStudy} from './DailyStudy';
 import { PlanningDetails } from './PlanningDetails';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { api } from './api';
 
 type Run = {id:string; kind:string; status:string; error:string|null; can_retry_review?:boolean};
@@ -34,9 +35,6 @@ export function LearningReplanning({goalId,archived,diagnosisAttempt}:{goalId:st
   const base='/goals/'+goalId;
   const [overview,setOverview]=useState<Overview>();
   const [plan,setPlan]=useState<Plan>();
-  const [quiz,setQuiz]=useState<{id:string; itemId:string; questions:{id:string; prompt:string; options:string[]}[]; result?:{score:number}}>();
-  const quizRef=useRef<HTMLElement>(null);
-  useEffect(()=>{if(quiz?.id)quizRef.current?.scrollIntoView({behavior:'smooth',block:'start'})},[quiz?.id]);
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState('');
   const [engine,setEngine]=useState<'local'|'cloud'>('local');
@@ -64,15 +62,11 @@ export function LearningReplanning({goalId,archived,diagnosisAttempt}:{goalId:st
     setError('');
     try{await fn();await load()}catch(e){setError((e as Error).message)}finally{setBusy(false)}
   }
-  async function openPractice(pathId:string,itemId:string) {
-    const session=await api('/paths/'+pathId+'/items/'+itemId+'/assessment');
-    setQuiz({...session,itemId});
-  }
-  async function open(id:string) {setPlan(await api<Plan>('/paths/'+id));setQuiz(undefined)}
+  async function open(id:string) {setPlan(await api<Plan>('/paths/'+id))}
   return <div>
     {error&&<p role="alert" className="error">{error}</p>}
     {overview&&<>
-      {!overview.diagnosed&&<p>确认学习内容后即可排期。知识测验可按需要完成。</p>}
+      {!overview.diagnosed&&<p>确认学习内容后即可排期。保存路径后，再记录每日学习并完成对应测验。</p>}
       {!archived&&<>
         <label className="field">规划方式<select value={engine} onChange={e=>setEngine(e.target.value as typeof engine)}>
           <option value="local">本地规则</option><option value="cloud">云端估时（发送学习内容和估计学习量）</option>
@@ -103,53 +97,22 @@ export function LearningReplanning({goalId,archived,diagnosisAttempt}:{goalId:st
           ))}
         </div>)}
         <details><summary>查看规划依据、差异与补强任务</summary>
-          <PlanningDetails path={plan} onChanged={()=>void work(()=>open(plan.id))}
-            onPractice={(value:{path_id:string;item_id:string})=>void work(()=>openPractice(value.path_id,value.item_id))}/>
+          <PlanningDetails path={plan} onChanged={()=>void work(()=>open(plan.id))}/>
         </details>
         {[...plan.tasks,...plan.remediations].map(item=><article key={item.id}>
           <h5>{item.name} · 本版计划 {item.minutes} 分钟</h5><p>{item.instructions}</p>
           {item.workload&&<p>估算依据：阅读 {item.workload.pages} 页、视频 {item.workload.video_minutes} 分钟、练习 {item.workload.exercises} 项。</p>}
           {item.material_status==='missing'&&<p>待补资料</p>}
-          {item.assessment_source?.diagnosis_status==='unknown'&&<p>可选知识测验</p>}
           {!!item.progress_history?.length&&<p>历史已学 {item.progress_history.reduce((sum,entry)=>sum+entry.minutes,0)} 分钟。本版进度从剩余工作开始记录。</p>}
           {item.citations?.map(c=><p key={c.version_id}><a href={'/api/v1/resources/'+c.resource_id+'/versions/'+c.version_id+'/download'}>打开关联资料</a></p>)}
-          {plan.status==='active'&&!archived&&<form onSubmit={e=>{
-            e.preventDefault();
-            const values=new FormData(e.currentTarget);
-            void work(async()=>{
-              await api('/check-ins','POST',{path_id:plan.id,item_id:item.id,minutes:Number(values.get('minutes')),proportion:Number(values.get('percent'))/100,difficulty:'普通',note:''});
-              await open(plan.id);
-            });
-          }}>
-            <fieldset disabled={busy||item.locked}>
-              <label>累计分钟<input name="minutes" type="number" min={item.checkin?.minutes??1} max={1440} defaultValue={item.checkin?.minutes??1} required/></label>
-              <label>完成百分比<input name="percent" type="number" min={(item.checkin?.proportion??0)*100} max={100} defaultValue={(item.checkin?.proportion??0)*100} required/></label>
-              <button type="submit">保存进度</button>
-            </fieldset>
-          </form>}
-          {plan.status==='active'&&!archived&&<button disabled={busy||item.locked} onClick={()=>void work(async()=>{
-            await openPractice(plan.id,item.id);
-          })}>打开知识测验</button>}
           {item.locked&&<p>先修尚未达标</p>}
         </article>)}
       </>}
-      {quiz&&<section ref={quizRef} aria-label="知识测验"><h5>知识测验</h5>{quiz.result?<p>测验已提交 · 得分 {quiz.result.score}</p>:<form onSubmit={e=>{
-            e.preventDefault();
-            const answers=Object.fromEntries(new FormData(e.currentTarget));
-            void work(async()=>{
-              const result=await api('/assessment-sessions/'+quiz.id+'/submit','POST',{answers});
-              setPlan(await api<Plan>('/paths/'+plan.id));
-              setQuiz({...quiz,result:result.result});
-            });
-          }}>
-            {quiz.questions.map(q=><fieldset key={q.id} disabled={busy}><legend>{q.prompt}</legend>
-              {q.options.map((option,i)=><label className="choice" key={i}><input type="radio" name={q.id} value={i} required/>{option}</label>)}
-            </fieldset>)}
-            <button disabled={busy}>提交测验</button>
-          </form>}</section>}
+      {plan.status==='active'&&!archived&&<DailyStudy key={plan.id} pathId={plan.id}
+        items={[...plan.tasks,...plan.remediations].filter(item=>!item.locked)} onChanged={load}/>}
       {!archived&&['active','pending_acceptance'].includes(plan.status)&&<button disabled={busy} onClick={()=>{
         if(window.confirm(plan.status==='active'?'删除当前学习路径？将释放剩余预约，并保留已记录的学习进度。':'删除这份路径预览？')) {
-          void work(async()=>{await api('/paths/'+plan.id,'DELETE');setPlan(undefined);setQuiz(undefined)});
+          void work(async()=>{await api('/paths/'+plan.id,'DELETE');setPlan(undefined)});
         }
       }}>删除{plan.status==='active'?'学习路径':'预览'}</button>}
       {!archived&&plan.status==='pending_acceptance'&&<div className="actions">

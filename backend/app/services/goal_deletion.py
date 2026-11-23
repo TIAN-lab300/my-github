@@ -23,7 +23,7 @@ def delete_archived(ident,user,allow_project=False):
         run(db,'UPDATE question_exposures SET session_id=NULL WHERE session_id IN ('+session_ids+')',g=ident)
         run(db,'UPDATE assessment_sessions SET previous_id=NULL WHERE previous_id IN ('+session_ids+')',g=ident)
         run(db,'DELETE FROM assessment_sessions WHERE path_id IN ('+path_ids+')',g=ident)
-        for table in ('path_assessments','path_question_bank','remediation_tasks','checkins'):
+        for table in ('path_assessments','path_question_bank','remediation_tasks','checkins','path_daily_study'):
             run(db,'DELETE FROM '+table+' WHERE path_id IN ('+path_ids+')',g=ident)
         run(db,"DELETE FROM reservations WHERE goal_id=:g OR (source_type='path' AND source_id IN ("+path_ids+'))',g=ident)
         run(db,'DELETE FROM agent_steps WHERE run_id IN (SELECT id FROM agent_runs WHERE goal_id=:g)',g=ident)
