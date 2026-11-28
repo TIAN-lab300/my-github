@@ -4,7 +4,7 @@ import {api,ApiError} from './api';
 type Item={id:string;title:string};
 type Course={id:string;name:string};
 type Question={
- id:string;skill_name:string;chapter_id:string|null;phase:string;kind?:string;
+ id:string;skill_name:string;chapter_id:string|null;chapter_ids?:string[];phase:string;kind?:string;
  prompt:string;options:string[];answer:number;explanation:string;source:string;
 };
 type Bank={chapters:Item[];questions:Question[];assessment_mode:string;references?:{id:string;title:string;url:string;note:string}[]};
@@ -31,7 +31,7 @@ export function CourseQuestionBank(){
   api<Bank>('/learning/courses/'+encodeURIComponent(course)+'/question-bank').then(bank=>{
    if(!current)return;
    setData(bank);
-   setChapter(bank.chapters.find(item=>bank.questions.some(q=>q.chapter_id===item.id))?.id
+   setChapter(bank.chapters.find(item=>bank.questions.some(q=>(q.chapter_ids||[q.chapter_id]).includes(item.id)))?.id
     ??(bank.questions.some(q=>q.chapter_id===null)?'unassigned':bank.chapters[0]?.id||''));
   }).catch(e=>{
    if(current)setError(e instanceof ApiError&&e.status===404&&e.message==='Not Found'
@@ -39,7 +39,7 @@ export function CourseQuestionBank(){
   }).finally(()=>{if(current)setLoading(false)});
   return ()=>{current=false};
  },[course]);
- const visible=data?.questions.filter(q=>(chapter==='unassigned'?q.chapter_id===null:q.chapter_id===chapter)&&(!phase||q.phase===phase))||[];
+ const visible=data?.questions.filter(q=>(chapter==='unassigned'?q.chapter_id===null:(q.chapter_ids||[q.chapter_id]).includes(chapter))&&(!phase||q.phase===phase))||[];
  return <section className="card" aria-label="课程章节题库">
   <h2>课程章节题库</h2>
   <div className="course-question-filters">
@@ -51,7 +51,7 @@ export function CourseQuestionBank(){
    </select></label>
    <label className="field">章节<select value={chapter} disabled={!data||!chapter} onChange={e=>{setChapter(e.target.value);setPhase('')}}>
     {!chapter&&<option value="">暂无可选章节</option>}
-    {data?.chapters.map(item=><option key={item.id} value={item.id}>{item.title}（{data.questions.filter(q=>q.chapter_id===item.id).length}题）</option>)}
+    {data?.chapters.map(item=><option key={item.id} value={item.id}>{item.title}（{data.questions.filter(q=>(q.chapter_ids||[q.chapter_id]).includes(item.id)).length}题）</option>)}
     {data?.questions.some(q=>q.chapter_id===null)&&<option value="unassigned">未分章知识点</option>}
    </select></label>
    <label className="field">题目用途<select value={phase} disabled={!data} onChange={e=>setPhase(e.target.value)}>

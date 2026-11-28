@@ -9,7 +9,7 @@ from app.services import engineering_goals as project
 def prepare_learning_materials(user,skills,custom_topics,response):
     from urllib.parse import urlsplit
     from app.services.course_material_access import visible_materials
-    from app.services.web_evidence import search_status,search_web
+    from app.services.web_evidence import search_status,search_course_platforms,search_web
 
     proposals=response.get('material_estimates')
     proposals=proposals if isinstance(proposals,dict) else {}
@@ -38,8 +38,12 @@ def prepare_learning_materials(user,skills,custom_topics,response):
         if search_status()['configured'] and isinstance(query,str) and query.strip():
             status='no_results'
             try:
-                external=[{'title':item['title'],'url':item['url']} for item in search_web(query.strip()[:180],timeout=12.0)
-                          if urlsplit(item['url']).scheme in ('http','https')][:5]
+                keywords=query.strip()[:180]
+                results=search_course_platforms(keywords)
+                if not results:
+                    results=search_web(keywords,timeout=8.0)
+                external=[{'title':item['title'],'url':item['url'],'platform':item.get('platform')}
+                          for item in results if urlsplit(item['url']).scheme in ('http','https')][:5]
                 if external:status='found'
             except (ValueError,OSError):
                 status='unavailable'

@@ -96,22 +96,43 @@ def search_status():
     return {'provider':provider,'configured':bool(os.getenv(key_name)) and provider in ('tavily','dashscope')}
 
 
-def search_web(query, *, timeout=60.0):
+class SearchProviderError(ValueError):
+    def __init__(self, provider, status=None, missing_sources=False):
+        self.provider=provider
+        self.status=status
+        self.missing_sources=missing_sources
+        if missing_sources:
+            message=f'{provider} 未返回可核对的搜索来源'
+        elif status in (401,403):
+            message=f'{provider} 拒绝访问（HTTP {status}），请检查密钥与联网搜索权限'
+        elif status==429:
+            message=f'{provider} 请求过多（HTTP 429）'
+        else:
+            message=f'{provider} 搜索返回 HTTP {status}'
+        super().__init__(message)
+
+
+def search_web(query, *, timeout=None):
     status=search_status()
     if not status['configured']:raise ValueError('实时搜索尚未配置，请联系管理员配置搜索服务')
+    if timeout is None:
+        default=90.0 if status['provider']=='dashscope' else 30.0
+        try:timeout=float(os.getenv('ZHIXING_SEARCH_TIMEOUT_SECONDS',str(default)))
+        except ValueError:timeout=default
+        timeout=max(10.0,min(timeout,120.0))
     with httpx.Client(timeout=httpx.Timeout(timeout,connect=min(10.0,timeout)),follow_redirects=False) as client:
         if status['provider']=='dashscope':
             response=client.post('https://dashscope.aliyuncs.com/api/v1/services/aigc/text-generation/generation',
                 headers={'Authorization':'Bearer '+os.environ['DASHSCOPE_API_KEY']},
                 json={'model':os.getenv('ZHIXING_SEARCH_MODEL','qwen-plus'),'input':{'messages':[{'role':'user','content':query}]},
                       'parameters':{'enable_search':True,'result_format':'message','search_options':{'forced_search':True,'enable_source':True}}})
-            if response.status_code!=200:raise ValueError('搜索服务响应异常，HTTP '+str(response.status_code))
+            if response.status_code!=200:raise SearchProviderError(status['provider'],response.status_code)
             info=response.json().get('output',{}).get('search_info')
-            if not isinstance(info,dict) or not isinstance(info.get('search_results'),list):raise ValueError('供应商未返回真实搜索来源，不能将模型回答当作联网结果')
+            if not isinstance(info,dict) or not isinstance(info.get('search_results'),list):raise SearchProviderError(status['provider'],missing_sources=True)
             raw=info['search_results']
         else:
             response=client.post('https://api.tavily.com/search',json={'api_key':os.environ['TAVILY_API_KEY'],'query':query,'max_results':5,'search_depth':'basic','include_raw_content':False})
-            if response.status_code!=200:raise ValueError('搜索服务响应异常，HTTP '+str(response.status_code))
+            if response.status_code!=200:raise SearchProviderError(status['provider'],response.status_code)
             raw=response.json().get('results')
     if not isinstance(raw,list):raise ValueError('搜索服务返回格式异常')
     candidates=[];seen=set()
@@ -129,3 +150,37 @@ def search_web(query, *, timeout=60.0):
                            'status':'unverified','published_at':None,'provider':status['provider']})
     return candidates
 
+
+def search_failure_message(exc):
+    """Keep provider/network failures distinct from a legitimate empty result."""
+    status=search_status();provider=status['provider']
+    if isinstance(exc,SearchProviderError):return str(exc)
+    if isinstance(exc,httpx.TimeoutException):
+        return f'{provider} 联网搜索超时；服务端已等待到配置上限，请稍后重试或切换搜索服务'
+    if isinstance(exc,httpx.ConnectError):
+        return f'{provider} 联网搜索连接失败；请检查本机网络、代理、DNS和防火墙'
+    if isinstance(exc,httpx.HTTPError):
+        return f'{provider} 联网搜索通信失败：{exc.__class__.__name__}'
+    if isinstance(exc,ValueError):return str(exc)[:250]
+    return f'{provider} 联网搜索失败：{exc.__class__.__name__}'
+
+
+
+def search_course_platforms(query):
+    import logging
+    platforms=(('icourse163.org','中国大学MOOC'),('xuetangx.com','学堂在线'),
+               ('higher.smartedu.cn','国家高等教育智慧教育平台'),('ocw.mit.edu','MIT OpenCourseWare'))
+    from concurrent.futures import ThreadPoolExecutor
+
+    def lookup(platform):
+        domain,label=platform
+        try:
+            records=search_web('site:'+domain+' '+query,timeout=8.0)
+        except (ValueError,OSError,httpx.HTTPError):
+            logging.getLogger(__name__).info('Course search unavailable for %s',domain)
+            return []
+        return [{**item,'platform':label} for item in records
+                if item['domain']==domain or item['domain'].endswith('.'+domain)][:2]
+
+    with ThreadPoolExecutor(max_workers=len(platforms)) as executor:
+        return [item for result in executor.map(lookup,platforms) for item in result]

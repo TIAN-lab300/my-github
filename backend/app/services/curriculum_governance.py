@@ -121,7 +121,7 @@ def check_question(db,vid,reuse=False):
     if not q:fail(404,'题目版本不存在')
     try:options=json.loads(q['options'])
     except (ValueError,TypeError):options=None
-    skill=one(db,'SELECT course_id FROM curriculum_catalog_skills WHERE id=:i',i=q['skill_id'])
+    skill=one(db,'SELECT course_id FROM curriculum_course_skills WHERE skill_id=:i AND course_id=:c',i=q['skill_id'],c=q['course_id'])
     checks={'skill_course':bool(skill and skill['course_id']==q['course_id']),
         'content':bool(q['prompt'].strip() and q['explanation'].strip()),
         'options':isinstance(options,list) and 2<=len(options)<=8 and all(isinstance(x,str) and x.strip() for x in options) and len({x.strip() for x in options})==len(options),
@@ -161,10 +161,10 @@ def review_question_content(question, skill_name):
         return {'status':'unavailable','error_code':'MODEL_SCHEMA_INVALID','model_config_id':config_id}
     return {'status':'passed' if passed else 'failed','issues':issues,'model_config_id':config_id}
 
-def coverage(db,ids):
+def coverage(db,ids,course_id=None):
     result=[]
     for sid in sorted({canonical(db,i) for i in ids}):
-        counts={phase:one(db,"SELECT count(DISTINCT question_id) n FROM learning_question_versions WHERE skill_id=:i AND phase=:p AND status='published'",i=sid,p=phase)['n'] for phase in ('diagnostic','practice','retest')}
-        materials=one(db,"SELECT count(DISTINCT v.id) n FROM learning_material_links m JOIN resources r ON r.id=m.resource_id JOIN resource_versions v ON v.id=m.resource_version_id AND v.resource_id=r.id WHERE m.skill_id=:i AND r.scope='school' AND r.status='published' AND r.current_version=v.id AND v.parse_status='ready' AND length(trim(v.body))>0",i=sid)['n']
+        counts={phase:one(db,"SELECT count(DISTINCT question_id) n FROM learning_question_versions WHERE skill_id=:i AND phase=:p AND status='published' AND (:c IS NULL OR course_id=:c)",i=sid,p=phase,c=course_id)['n'] for phase in ('diagnostic','practice','retest')}
+        materials=one(db,"SELECT count(DISTINCT v.id) n FROM learning_material_links m JOIN resources r ON r.id=m.resource_id JOIN resource_versions v ON v.id=m.resource_version_id AND v.resource_id=r.id WHERE m.skill_id=:i AND (:c IS NULL OR m.course_id=:c) AND r.scope='school' AND r.status='published' AND r.current_version=v.id AND v.parse_status='ready' AND length(trim(v.body))>0",i=sid,c=course_id)['n']
         result.append({'skill_id':sid,'question_counts':counts,'resource_count':materials,'resource_status':'available_in_catalog' if materials else 'missing','mastery':'unknown','can_schedule':True})
     return {'skills':result,'denominator':len(result),'covered':{k:sum(x['question_counts'][k]>0 for x in result) for k in ('diagnostic','practice','retest')},'resources_covered':sum(x['resource_count']>0 for x in result),'note':'目录库存覆盖，不代替学生可见权限、已见题过滤或掌握证据。'}

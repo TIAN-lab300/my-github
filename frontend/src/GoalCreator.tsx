@@ -4,7 +4,7 @@ import {api,ApiError} from './api';
 
 
 export function GoalCreator({classes,onCreated,savedProjectCount}:{classes:any[];savedProjectCount:number;onCreated:(goalId:string)=>void}){
- const [title,setTitle]=useState(''),[date,setDate]=useState(''),[minutes,setMinutes]=useState(300),[preference,setPreference]=useState('unspecified');
+ const [title,setTitle]=useState(''),[date,setDate]=useState(''),[minutes,setMinutes]=useState(300);
  const [proposal,setProposal]=useState<any>(null),[busy,setBusy]=useState(false),[message,setMessage]=useState('');
  const lock=useRef(false), goalInput=useRef<HTMLTextAreaElement>(null);
  const [draftId,setDraftId]=useState(''),[drafts,setDrafts]=useState<any[]>([]);
@@ -16,13 +16,12 @@ export function GoalCreator({classes,onCreated,savedProjectCount}:{classes:any[]
   setDraftId(d.id);
   setDate(d.settings?.due_date||d.proposal?.due_date||'');
   setMinutes(d.settings?.weekly_minutes||d.proposal?.weekly_minutes||300);
-  setPreference(d.proposal?.preference||'unspecified');
   setProposal(d.mode==='unified'&&d.proposal?{...d.proposal,proposal_id:d.id}:null);
   setMessage('正在编辑工程草稿。');
   goalInput.current?.focus();
  }
  function startDraft(){
-  setDraftId('');setTitle('');setDate('');setMinutes(300);setPreference('unspecified');setProposal(null);setMessage('');
+  setDraftId('');setTitle('');setDate('');setMinutes(300);setProposal(null);setMessage('');
   goalInput.current?.focus();
  }
  async function saveDraft(){
@@ -51,7 +50,7 @@ export function GoalCreator({classes,onCreated,savedProjectCount}:{classes:any[]
   try{
    const value=await api('/goals/interpret','POST',{text:title,cloud_consent:true,draft_id:draftId||undefined});setProposal(value);setDraftId(value.proposal_id);void loadDrafts().catch(()=>{});
    if(value.due_date)setDate(value.due_date);if(value.weekly_minutes)setMinutes(value.weekly_minutes);
-   setPreference(value.preference||'unspecified');setMessage(value.can_save?'模型解析完成，填写时间后可以保存目标与诊断。正式项目最多保存 3 个。':'请补充下面的问题或调整目标后重新解析。');
+   setMessage(value.can_save?'模型解析完成，填写时间后可以保存目标与诊断。正式项目最多保存 3 个。':'请补充下面的问题或调整目标后重新解析。');
   }catch(e){setMessage(e instanceof ApiError&&e.status===404?'当前后端未加载模型解析接口，请重启云端服务。':(e as Error).message)}finally{lock.current=false;setBusy(false)}
  }
  const issues=[...(!title.trim()?['填写学习目标']:[]),...(!proposal?['点击「大模型解析目标」']:!proposal.can_save?['根据解析结果补充你想完成的成果，再重新解析']:[]),...(!date?['填写截止日期']:[]),...(!Number.isInteger(minutes)||minutes<1||minutes>10080?['每周分钟须为1至10080的整数']:[])];
@@ -73,7 +72,7 @@ export function GoalCreator({classes,onCreated,savedProjectCount}:{classes:any[]
  <form noValidate onSubmit={async e=>{
   e.preventDefault();if(lock.current)return;if(issues.length){setMessage('保存前请完成：'+issues.join('；'));return;}
   const form=new FormData(e.currentTarget);lock.current=true;setBusy(true);
-  try{const saved=await api('/goals/from-interpretation','POST',{proposal_id:proposal.proposal_id,due_date:date,weekly_minutes:minutes,class_id:form.get('class_id')||null,preference});setDrafts(current=>current.filter(d=>d.id!==proposal.proposal_id));setDraftId('');setMessage('学习内容已确认，可以前往学习路径排期');onCreated(saved.id)}catch(e){setMessage((e as Error).message)}finally{lock.current=false;setBusy(false)}
+  try{const saved=await api('/goals/from-interpretation','POST',{proposal_id:proposal.proposal_id,due_date:date,weekly_minutes:minutes,class_id:form.get('class_id')||null,preference:'unspecified'});setDrafts(current=>current.filter(d=>d.id!==proposal.proposal_id));setDraftId('');setMessage('学习内容已确认，可以前往学习路径排期');onCreated(saved.id)}catch(e){setMessage((e as Error).message)}finally{lock.current=false;setBusy(false)}
  }}>
  <label className="field">学习目标<textarea ref={goalInput} aria-label="学习目标" disabled={busy} value={title} maxLength={2000} required onChange={e=>{setTitle(e.target.value);setProposal(null);setMessage('')}} placeholder="例如：两周学完数据结构；掌握Python递归；用OpenGL实现一个简单渲染器"/></label>
  <p>解析会使用目标描述和公开课程目录匹配资料，联网搜索开启时也会检索公开技术关键词。</p>
@@ -84,12 +83,11 @@ export function GoalCreator({classes,onCreated,savedProjectCount}:{classes:any[]
    <p>{item.workload.pages} 页阅读 · {item.workload.video_minutes} 分钟视频 · {item.workload.exercises} 项练习（估计）</p>
    {item.documents.length?<ul>{item.documents.map((doc:any)=><li key={doc.id}><a href={'/api/v1/resources/'+doc.id+'/download'}>{doc.title}</a></li>)}</ul>:<p>建议资料：{item.suggested_material}</p>}
   </div>)}
-  {!!proposal.learning_materials.external?.length&&<><h4>外部参考链接</h4><ul>{proposal.learning_materials.external.map((item:any)=><li key={item.url}><a href={item.url} target="_blank" rel="noopener noreferrer">{item.title||item.url}</a></li>)}</ul></>}
+  {!!proposal.learning_materials.external?.length&&<><h4>外部参考链接</h4><ul>{proposal.learning_materials.external.map((item:any)=><li key={item.url}><a href={item.url} target="_blank" rel="noopener noreferrer">{item.title||item.url}</a>{item.platform&&' · '+item.platform}</li>)}</ul></>}
  </details>}
 {proposal.scope_warnings?.map((s:string,i:number)=><p key={'scope'+i}>范围检查：{s}</p>)}{proposal.clarifications.map((s:string,i:number)=><p key={'clarify'+i}>请补充：{s}</p>)}{proposal.uncovered_capabilities.map((s:string,i:number)=><p key={'gap'+i}>未知／未诊断／待补齐：{s}</p>)}</section>}
  <label className="field">每周目标分钟<input aria-label="每周目标分钟" type="number" disabled={busy} min={1} max={10080} required value={minutes} onChange={e=>setMinutes(Number(e.target.value))}/></label>
  <label className="field">截止日期<input aria-label="目标截止日期" type="date" disabled={busy} value={date} required onChange={e=>setDate(e.target.value)}/></label>
- <label className="field">学习偏好<select aria-label="学习偏好" disabled={busy} value={preference} onChange={e=>setPreference(e.target.value)}><option value="unspecified">未指定</option><option value="text">文本阅读</option><option value="video">视频</option></select></label>
  <label className="field">关联班级（默认私有）<select name="class_id" disabled={busy}><option value="">私有目标</option>{classes.filter(c=>c.status==='active').map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
  <p role="status">{issues.length?'保存前请完成：'+issues.join('；'):'可以确认学习内容并生成时间计划。'}</p>
  <button type="button" disabled={busy||!title.trim()} onClick={()=>void saveDraft()}>{draftId?'保存草稿修改':'保存工程草稿'}</button>

@@ -21,7 +21,13 @@ def context(db,goal_id):
     return one(db,'SELECT * FROM project_goal_contexts WHERE goal_id=:g',g=goal_id)
 
 def catalog(db):
-    return rows(db,"SELECT s.id,s.name,s.course_id,c.name course_name FROM curriculum_catalog_skills s JOIN curriculum_catalog_courses c ON c.id=s.course_id WHERE c.assessment_mode!='project_rubric' ORDER BY s.id")
+    skills=rows(db,"SELECT s.id,s.name,s.course_id,c.name course_name FROM curriculum_catalog_skills s JOIN curriculum_catalog_courses c ON c.id=s.course_id WHERE c.assessment_mode!='project_rubric' OR EXISTS (SELECT 1 FROM curriculum_course_skills cs JOIN curriculum_catalog_courses linked ON linked.id=cs.course_id WHERE cs.skill_id=s.id AND linked.assessment_mode!='project_rubric') ORDER BY s.id")
+    by_id={skill['id']:skill for skill in skills}
+    for skill in skills:skill['courses']=[]
+    for course in rows(db,"SELECT cs.skill_id,c.id,c.name FROM curriculum_course_skills cs JOIN curriculum_catalog_courses c ON c.id=cs.course_id ORDER BY c.id"):
+        if course['skill_id'] in by_id:
+            by_id[course['skill_id']]['courses'].append({'id':course['id'],'name':course['name']})
+    return skills
 
 def scope(db,selected):
     known={s['id']:s for s in catalog(db)}
@@ -280,15 +286,12 @@ def auto_replan_once():
             if key==ctx['auto_last_key'] or key==json.loads(active['validation']).get('project_event_key'):continue
             if one(db,"SELECT id FROM agent_runs WHERE goal_id=:g AND status IN ('queued','running')",g=ctx['goal_id']):continue
             # Other pending previews are allowed; a new one never replaces the active path.
-            cfg=one(db,"SELECT id FROM model_configs WHERE status='active' LIMIT 1") if ctx['auto_mode']=='cloud' else None
             run(db,'UPDATE project_goal_contexts SET auto_last_key=:k,auto_error=NULL WHERE goal_id=:g',k=key,g=ctx['goal_id'])
-            if ctx['auto_mode']=='cloud' and not cfg:
-                run(db,'UPDATE project_goal_contexts SET auto_error=:e WHERE goal_id=:g',e='云端模型未启用，请检查配置后主动重试',g=ctx['goal_id']);continue
             idem_key='system:'+ctx['goal_id']+':'+key
             if one(db,"SELECT id FROM agent_runs WHERE actor_id=:u AND kind='replan' AND idem_key=:k",u=ctx['student_id'],k=idem_key):
                 continue
             rid=uid();insert(db,'agent_runs',id=rid,actor_id=ctx['student_id'],goal_id=ctx['goal_id'],kind='replan',status='queued',
-                idem_key=idem_key,execution_mode=ctx['auto_mode'],model_config_id=cfg['id'] if cfg else None,created_at=now())
+                idem_key=idem_key,execution_mode=ctx['auto_mode'],created_at=now())
             audit(db,ctx['student_id'],'system_replan_preview_queued',ctx['goal_id'],rid);queued=rid;break
     if queued:
         from app.services.planning import execute

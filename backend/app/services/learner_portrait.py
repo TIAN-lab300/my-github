@@ -10,13 +10,7 @@ def points(numerator, denominator):
     return round(100 * numerator / denominator) if denominator else None
 
 
-def portrait(db, student, class_id, mastery, events, assignments, done, ontime, goals):
-    details = one(db, 'SELECT grade FROM learner_profile_details WHERE student_id=:u', u=student)
-    budget = one(db, 'SELECT timezone FROM budgets WHERE user_id=:u', u=student)
-    zone = ZoneInfo(budget['timezone'] if budget else 'Asia/Shanghai')
-    today = datetime.now(zone).date()
-    since = today - timedelta(days=6)
-
+def knowledge_ratings(db, student, mastery, class_id=None):
     ratings = {}
     for key, value in mastery.items():
         ratings.setdefault(key.removeprefix('catalog:'), value['probability'])
@@ -25,6 +19,17 @@ def portrait(db, student, class_id, mastery, events, assignments, done, ontime, 
             JOIN learning_assessments a ON a.id=e.assessment_id
             WHERE a.student_id=:u AND a.status='submitted' ORDER BY a.submitted_at DESC,a.id DESC""", u=student):
             ratings.setdefault(row['skill_id'], row['probability'])
+    return ratings
+
+
+def portrait(db, student, class_id, mastery, events, assignments, done, ontime, goals):
+    details = one(db, 'SELECT grade FROM learner_profile_details WHERE student_id=:u', u=student)
+    budget = one(db, 'SELECT timezone FROM budgets WHERE user_id=:u', u=student)
+    zone = ZoneInfo(budget['timezone'] if budget else 'Asia/Shanghai')
+    today = datetime.now(zone).date()
+    since = today - timedelta(days=6)
+
+    ratings = knowledge_ratings(db, student, mastery, class_id)
 
     target_skills = {key.removeprefix('catalog:') for goal in goals for key in json.loads(goal['skills'])}
     studied = {row['id']: row['name'] for row in rows(db, """SELECT DISTINCT c.id,c.name

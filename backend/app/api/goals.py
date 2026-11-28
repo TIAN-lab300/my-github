@@ -271,11 +271,42 @@ def diagnose(id:str,user=Depends(current_user)):
         required=closure(graph,json.loads(g['skills']))
         questions=[q for q in questions if q['skill'] in required]
         missing=required-{q['skill'] for q in questions}
+        missing_nodes=[node for node in graph if node['id'] in missing]
+    coverage_report={}
+    generated=[]
+    if missing_nodes:
+        from app.services.public_diagnostic import fill_missing
+        generated=fill_missing(missing_nodes,coverage_report)
+        if generated:
+            questions.extend(generated)
+            bank_version+=':public-reference'
+    with transaction() as db:
+        current=goal_access(db,user,id)
+        if current['version']!=g['version'] or current['status']=='archived':
+            fail(409,'诊断生成期间目标已变化，请重新开始')
+        existing=one(db,"SELECT * FROM diagnoses WHERE goal_id=:g AND goal_version=:v AND bank_version NOT LIKE 'retired:%' ORDER BY created_at DESC",g=id,v=g['version'])
+        if existing:
+            return {'id':existing['id'],'questions':public_questions(json.loads(existing['questions'])),'attempt_id':existing['attempt_id']}
         if not questions:
-            names=[node['name'] for node in graph if node['id'] in missing]
-            fail(409,'诊断题库缺题：'+'、'.join(names),'DIAGNOSTIC_COVERAGE_GAP')
+            fail(409,'暂未生成诊断题：'+'；'.join(node['name']+'（'+coverage_report.get(node['id'],'缺少有效依据')+'）' for node in missing_nodes)+'。这些内容仍可排期。','DIAGNOSTIC_COVERAGE_GAP')
+        if missing_nodes and generated:
+            from app.services.content_gap_filler import persist_generated
+            persist_generated(db,user['id'],id,generated)
+        # Internal evidence is persisted in resources/citations, never duplicated in the student paper.
+        questions=[{k:v for k,v in q.items() if k!='_evidence'} for q in questions]
         did=uid();insert(db,'diagnoses',id=did,goal_id=id,student_id=user['id'],questions=dump(questions),goal_version=g['version'],bank_version=bank_version,created_at=now())
-        return {'id':did,'questions':public_questions(questions),'attempt_id':None}
+        gaps=[{'name':node['name'],'reason':coverage_report[node['id']]} for node in missing_nodes if node['id'] in coverage_report]
+        return {'id':did,'questions':public_questions(questions),'attempt_id':None,'coverage_gaps':gaps}
+
+
+@router.get('/goals/{id}/content-gaps')
+def content_gaps(id:str,user=Depends(current_user)):
+    with transaction() as db:
+        goal_access(db,user,id)
+        return rows(db,'''SELECT j.*,c.title source_title,c.canonical_url,c.resource_id,c.resource_version_id,
+            c.status source_status FROM content_gap_jobs j LEFT JOIN external_content_candidates c ON c.job_id=j.id
+            WHERE j.goal_id=:g ORDER BY j.created_at DESC''',g=id)
+
 
 @router.get('/diagnoses/{id}')
 def diagnostic(id:str,user=Depends(current_user)):
@@ -366,16 +397,13 @@ def queue_run(id,kind,background,key,user,engine='local'):
         if g['status']=='archived': fail(409,'目标已归档')
         existing=one(db,'SELECT * FROM agent_runs WHERE actor_id=:u AND kind=:k AND idem_key=:i',u=user['id'],k=kind,i=key)
         if existing:
-            if existing['execution_mode']!=engine:fail(409,'幂等键已用于其他执行模式')
             if existing['goal_id']!=id: fail(409,'幂等键已用于其他目标')
             return {'run_id':existing['id'],'status':existing['status']}
         active=one(db,"SELECT id FROM paths WHERE goal_id=:g AND status='active'",g=id)
         if bool(active)!=(kind=='replan'):fail(409,'请为当前目标选择首次规划或重规划')
         if one(db,"SELECT id FROM agent_runs WHERE goal_id=:g AND status IN ('queued','running')",g=id):
             fail(409,'已有规划运行，请等待完成')
-        config=one(db,"SELECT * FROM model_configs WHERE status='active' LIMIT 1") if engine=='cloud' else None
-        if engine=='cloud' and not config:fail(409,'请先由管理员评估并激活模型配置')
-        rid=uid();insert(db,'agent_runs',execution_mode=engine,model_config_id=config['id'] if config else None,id=rid,actor_id=user['id'],goal_id=id,kind=kind,status='queued',idem_key=key,created_at=now())
+        rid=uid();insert(db,'agent_runs',execution_mode=engine,id=rid,actor_id=user['id'],goal_id=id,kind=kind,status='queued',idem_key=key,created_at=now())
     background.add_task(execute,rid)
     return {'run_id':rid,'status':'queued'}
 
@@ -430,6 +458,8 @@ def accept(id:str,user=Depends(current_user)):
         if not p: fail(404,'路径不存在')
         if p['status']=='active': return {'ok':True}
         if p['status']!='pending_acceptance' or p['content_status']!='verified': fail(409,'路径尚不满足接受条件')
+        recent=rows(db,"SELECT id FROM paths WHERE goal_id=:g AND status='pending_acceptance' ORDER BY created_at DESC,rowid DESC LIMIT 5",g=p['goal_id'])
+        if id not in {candidate['id'] for candidate in recent}:fail(409,'候选已超出最近五份，请重新生成')
         g=goal_access(db,user,p['goal_id'])
         if g['status']=='archived' or fingerprint(db,user['id'],g['id'])!=p['fingerprint']: fail(409,'预览已过期，请重新生成','STALE_PREVIEW')
         if g['class_id'] and class_access(db,user,g['class_id'])['status']!='active':fail(409,'关联班级已归档')
@@ -562,13 +592,13 @@ def learning_plans(id:str,user=Depends(current_user)):
             'diagnosed':bool(one(db,"SELECT id FROM diagnoses WHERE goal_id=:g AND goal_version=:v AND attempt_id IS NOT NULL",g=id,v=goal['version'])),
             'auto':{'enabled':bool(ctx['auto_enabled']),'engine':ctx['auto_mode'],'error':ctx['auto_error']} if ctx else None,
             'runs':rows(db,"SELECT id,kind,status,result_id,error,created_at,execution_mode,                   CASE WHEN status='failed' AND execution_mode='cloud' AND json_extract(checkpoint,'$.last_agent')='PathBuildingAgent'                     AND (SELECT json_extract(s.output_summary,'$.code') FROM agent_steps s WHERE s.run_id=agent_runs.id                          ORDER BY s.rowid DESC LIMIT 1) IN ('MODEL_TIMEOUT','MODEL_NETWORK_ERROR') THEN 1 ELSE 0 END AS can_retry_review FROM agent_runs WHERE goal_id=:g AND actor_id=:u ORDER BY created_at DESC,rowid DESC LIMIT 10",g=id,u=user['id']),
-            'paths':rows(db,"SELECT id,status,reason FROM paths WHERE goal_id=:g AND student_id=:u AND status IN ('active','pending_acceptance') ORDER BY CASE status WHEN 'active' THEN 0 ELSE 1 END, created_at DESC,rowid DESC LIMIT 10",g=id,u=user['id'])
+            'paths':rows(db,"SELECT id,status,reason,created_at FROM paths WHERE goal_id=:g AND student_id=:u AND status='active' ORDER BY created_at DESC,rowid DESC LIMIT 1",g=id,u=user['id']) + rows(db,"SELECT id,status,reason,created_at FROM paths WHERE goal_id=:g AND student_id=:u AND status='pending_acceptance' ORDER BY created_at DESC,rowid DESC LIMIT 5",g=id,u=user['id'])
         }
 
 
 @router.put('/goals/{id}/replan-settings')
 def replan_settings(id:str,body:dict,user=Depends(current_user)):
-    if type(body.get('enabled')) is not bool or body.get('engine') not in ('local','cloud'):
+    if type(body.get('enabled')) is not bool or body.get('engine','local') not in ('local','cloud'):
         fail(422,'自动重规划设置无效')
     with transaction() as db:
         goal=goal_access(db,user,id)
@@ -579,7 +609,7 @@ def replan_settings(id:str,body:dict,user=Depends(current_user)):
         active=one(db,"SELECT id FROM paths WHERE goal_id=:g AND status='active'",g=id)
         key=event_key(db,id) if active else None
         run(db,"UPDATE project_goal_contexts SET auto_enabled=:enabled,auto_mode=:mode,auto_last_key=:key,auto_error=NULL WHERE goal_id=:g",
-            enabled=int(body['enabled']),mode=body['engine'],key=key,g=id)
+            enabled=int(body['enabled']),mode=body.get('engine','local'),key=key,g=id)
     return {'ok':True}
 
 @router.post('/paths/{id}/items/{item}/retests', status_code=201)
@@ -587,6 +617,19 @@ def path_retest(id: str, item: str, user=Depends(current_user)):
     from app.services.assessment_sessions import begin_session, session_dto
     with transaction() as db:
         return session_dto(db, begin_session(db, id, item, user, repeat=True))
+
+
+@router.delete('/planning-runs/{id}')
+def delete_planning_run(id:str,user=Depends(current_user)):
+    with transaction() as db:
+        record=one(db,"SELECT * FROM agent_runs WHERE id=:i AND actor_id=:u",i=id,u=user['id'])
+        if not record: fail(404,'规划运行记录不存在')
+        goal_access(db,user,record['goal_id'])
+        run(db,"DELETE FROM agent_steps WHERE run_id IN (SELECT id FROM agent_runs WHERE id=:i AND status NOT IN ('queued','running'))",i=id)
+        result=run(db,"DELETE FROM agent_runs WHERE id=:i AND status NOT IN ('queued','running')",i=id)
+        if not result.rowcount: fail(409,'运行结束后才能删除记录')
+        audit(db,user['id'],'planning_run_deleted',id)
+    return {'ok':True}
 
 
 @router.post('/planning-runs/{id}/retry-review',status_code=202)

@@ -110,7 +110,7 @@ if not dist.exists(): dist=Path(__file__).resolve().parents[2].parent/'frontend'
 if dist.exists():
     app.mount('/assets',StaticFiles(directory=dist/'assets'),name='assets')
     @app.get('/')
-    def index(): return FileResponse(dist/'index.html')
+    def index(): return FileResponse(dist/'index.html',headers={'Cache-Control':'no-cache'})
 
 app.include_router(phone.router,prefix="/api/v1")
 

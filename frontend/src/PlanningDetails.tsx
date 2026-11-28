@@ -14,7 +14,7 @@ export function PlanningDetails({path,onChanged}:{path:any;onChanged:()=>void}){
  const [message,setMessage]=useState('');
  const [busy,setBusy]=useState(false);
  const validation=path.validation;
- return <section><h3>规划依据与规则</h3><p>{validation.method==='time-planning-v1'?(validation.cloud_called?'云端估算时长，系统安排日期':'本地估算时长并安排日期'):(validation.cloud_called?'云端四智能体生成':'本地规则规划')}</p>{validation.cloud_outputs?.diagnosis?.summary&&<p>{validation.cloud_outputs.diagnosis.summary}</p>}{validation.cloud_outputs?.replan?.reason&&<p>{validation.cloud_outputs.replan.reason}</p>}
+ return <section><h3>规划依据与规则</h3><p>{validation.method==='time-planning-v1'?(validation.cloud_called?'模型智能生成 · 系统按规则校验排期':(validation.planning_mode==='cloud'?'模型建议未采用 · 已按默认规则排期':'默认生成 · 根据学习量、掌握度和时间预算排期')):(validation.cloud_called?'云端四智能体生成':'本地规则规划')}</p>{validation.cloud_outputs?.diagnosis?.summary&&<p>{validation.cloud_outputs.diagnosis.summary}</p>}{validation.cloud_outputs?.replan?.reason&&<p>{validation.cloud_outputs.replan.reason}</p>}
   {Boolean(path.remediations?.length)&&<p className="notice">除主任务外，本版另有{path.remediations.length}项独立补强，共{path.remediations.reduce((n:number,t:any)=>n+t.minutes,0)}分钟。<a href="#!" onClick={e=>{e.preventDefault();document.getElementById('practice-followup-'+path.id)?.scrollIntoView()}}>查看补强练习与测验</a></p>}
   {Boolean(validation.cloud_outputs?.replan?.recommendations?.length)&&<section><h4>云端建议的下一步</h4><ul>{validation.cloud_outputs.replan.recommendations.map((tip:string,i:number)=><li key={i}>{tip}</li>)}</ul></section>}
   <p>图谱版本 {validation.graph_version||'历史版本'} · 范围 {({initial:'首次',local:'局部',global:'全局'} as any)[validation.mode]||'历史规划'}</p>

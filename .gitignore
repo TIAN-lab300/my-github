@@ -42,6 +42,7 @@ playwright-report/
 
 # Local backend archive; publish source files instead
 /backend.rar
+/密钥.txt
 
 # Local teammate handoff archives and alternate runtime database
 /知行_2026-11-15/
@@ -61,6 +62,9 @@ playwright-report/
 /backend/tests/
 /scripts/verify_*.mjs
 /scripts/verify_*.py
+/frontend/*.mjs
+/frontend/*.cjs
+/render_task_flow.py
 
 # Local browser fixture configuration and one-off database import reports
 /stage3-browser-config.json

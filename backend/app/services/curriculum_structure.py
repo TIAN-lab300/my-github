@@ -62,9 +62,8 @@ def import_structure(source=SOURCE):
                 if oldchapter and (oldchapter['id']!=ch['id'] or oldchapter['title']!=ch['title']):raise ValueError('Preserving existing manual chapter: '+oldchapter['id'])
                 if not oldchapter:insert(db,'learning_chapters',id=ch['id'],course_id=c['id'],title=ch['title'],position=ch['position'])
                 for s in ch['skill_ids']:
-                    oldlink=one(db,'SELECT chapter_id FROM learning_skill_chapters WHERE skill_id=:s',s=s)
-                    if oldlink and oldlink['chapter_id']!=ch['id']:raise ValueError('Preserving manual knowledge assignment: '+s)
-                    if not oldlink:insert(db,'learning_skill_chapters',skill_id=s,chapter_id=ch['id'],course_id=c['id'])
+                    run(db,'INSERT OR IGNORE INTO learning_skill_chapters(skill_id,chapter_id,course_id) VALUES(:s,:h,:c)',
+                        s=s,h=ch['id'],c=c['id'])
         insert(db,'curriculum_relation_versions',id=version,payload_hash=digest,basis=payload['basis'],created_at=now())
         for key,table in [('course_edges','curriculum_course_prerequisites'),('skill_edges','curriculum_skill_prerequisites'),('chapter_edges','curriculum_chapter_prerequisites')]:
             for e in payload[key]:insert(db,table,version_id=version,**e)
@@ -90,7 +89,7 @@ def structure(db,course_id):
         JOIN curriculum_catalog_courses c ON c.id=p.before_id WHERE p.version_id=:v AND p.after_id=:c ORDER BY p.kind,p.before_id''',v=v,c=course_id)
     result['skill_prerequisites']=rows(db,'''SELECT p.*,s.name AS before_name,t.name AS after_name FROM curriculum_skill_prerequisites p
         JOIN curriculum_catalog_skills s ON s.id=p.before_id JOIN curriculum_catalog_skills t ON t.id=p.after_id
-        WHERE p.version_id=:v AND t.course_id=:c ORDER BY p.after_id,p.before_id''',v=v,c=course_id)
+        WHERE p.version_id=:v AND EXISTS (SELECT 1 FROM curriculum_course_skills cs WHERE cs.course_id=:c AND cs.skill_id=t.id) ORDER BY p.after_id,p.before_id''',v=v,c=course_id)
     result['chapter_prerequisites']=rows(db,'''SELECT p.*,b.title AS before_name,a.title AS after_name FROM curriculum_chapter_prerequisites p
         JOIN learning_chapters b ON b.id=p.before_id JOIN learning_chapters a ON a.id=p.after_id
         WHERE p.version_id=:v AND a.course_id=:c ORDER BY p.after_id,p.before_id''',v=v,c=course_id)

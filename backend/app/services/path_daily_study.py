@@ -27,6 +27,11 @@ def active_item(db, user, path_id, item_id):
 def dto(db, record):
     data = {k: v for k, v in record.items() if k not in ('questions', 'model_config_id')}
     data['questions'] = public_questions(json.loads(record['questions'])) if record['questions'] else []
+    path=one(db,'SELECT tasks,validation FROM paths WHERE id=:p',p=record['path_id'])
+    tasks=json.loads(path['tasks'])+json.loads(path['validation']).get('remediations',[])
+    item=next((task for task in tasks if task['id']==record['item_id']),{})
+    data['planned_minutes']=planned_minutes(item,record['local_date'])
+    data['analysis']=data['questions'][0].pop('study_analysis',None) if data['questions'] else None
     data['result'] = None
     if record['attempt_id']:
         data['result'] = one(db, 'SELECT score,feedback FROM attempts WHERE id=:a', a=record['attempt_id'])
@@ -43,6 +48,10 @@ def listing(path_id,user):
         entries=rows(db,'''SELECT d.* FROM path_daily_study d JOIN paths p ON p.id=d.path_id
             WHERE p.goal_id=:g AND d.student_id=:u ORDER BY d.local_date DESC,d.created_at DESC''',g=path['goal_id'],u=user['id'])
         return [dto(db,row) for row in entries]
+
+
+def planned_minutes(item, day):
+    return sum(slot['minutes'] for slot in item.get('dates',[]) if slot['date']==day)
 
 
 def record(path_id, body, user):
@@ -85,8 +94,12 @@ def record(path_id, body, user):
     try:
         response,config_id=model_call('DailyStudyQuiz', {
             'topic':item['name'],'learning_notes':content,
-            'instruction':'根据本次所学生成3道单选理解题。每题提供4个互异选项、唯一正确下标0至3，并简要解释。返回 questions 数组，字段 prompt、options、answer、explanation。'})
+            'planned_minutes':planned_minutes(item,day),'actual_minutes':body.minutes,
+            'instruction':'根据本次所学生成3道单选理解题。每题提供4个互异选项、唯一正确下标0至3，并简要解释。另外返回 analysis 字符串，简述记录是否对应任务、计划与实际时长的差异，以及下一步应补强或确认什么。仅凭时长不判断掌握度。返回 questions 数组，字段 prompt、options、answer、explanation。'})
         questions=validated_questions(response.get('questions'),item['skill_id'])
+        analysis=response.get('analysis')
+        if isinstance(analysis,str) and analysis.strip():
+            questions[0]['study_analysis']=analysis.strip()[:600]
     except HTTPException as exc:
         message=exc.detail.get('message') if isinstance(exc.detail,dict) else str(exc.detail)
 
@@ -102,9 +115,9 @@ def record(path_id, body, user):
         return dto(db,one(db,'SELECT * FROM path_daily_study WHERE id=:i',i=ident))
 
 
-def validated_questions(raw,skill):
-    if not isinstance(raw,list) or len(raw)!=3:
-        fail(503,'模型未返回3道有效测验题，请重试','MODEL_SCHEMA_INVALID')
+def validated_questions(raw,skill,count=3):
+    if not isinstance(raw,list) or len(raw)!=count:
+        fail(503,'模型未返回预期数量的有效测验题，请重试','MODEL_SCHEMA_INVALID')
     result=[]
     prompts=set()
     for q in raw:
@@ -143,6 +156,5 @@ def submit(path_id,ident,answers,user):
         from app.services.engineering_goals import context,event_key
         if context(db,goal['id']):
             run(db,'UPDATE project_goal_contexts SET auto_last_key=:k WHERE goal_id=:g',g=goal['id'],k=event_key(db,goal['id']))
-        engine='cloud' if json.loads(path['validation']).get('cloud_called') else 'local'
         saved=one(db,'SELECT * FROM path_daily_study WHERE id=:i',i=ident)
-        return dto(db,saved),(goal['id'],engine)
+        return dto(db,saved),(goal['id'],'cloud')

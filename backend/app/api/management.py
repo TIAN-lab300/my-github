@@ -15,7 +15,7 @@ def curriculum_coverage(id:str,user=Depends(current_user)):
     from app.services.curriculum_governance import coverage,material_availability
     with transaction() as db:
         if not one(db,'SELECT id FROM curriculum_catalog_courses WHERE id=:i',i=id):fail(404,'课程不存在')
-        result=coverage(db,[s['id'] for s in rows(db,'SELECT id FROM curriculum_catalog_skills WHERE course_id=:i',i=id)])
+        result=coverage(db,[s['id'] for s in rows(db,'SELECT s.id FROM curriculum_course_skills cs JOIN curriculum_catalog_skills s ON s.id=cs.skill_id WHERE cs.course_id=:i',i=id)],course_id=id)
         for skill in result['skills']:
             skill['material_availability']=material_availability(db,user,skill['skill_id'])
         return result

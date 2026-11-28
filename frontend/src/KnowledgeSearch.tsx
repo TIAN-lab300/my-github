@@ -6,7 +6,7 @@ import {PersonalResources} from './PersonalResources';
 export function KnowledgeSearch({classes,role,embedded=false}:{classes:any[];role:string;embedded?:boolean}) {
   const [detail,setDetail]=useState<any>(null);
   const [managed,setManaged]=useState<any>(null);
-  const [allowWeb,setAllowWeb]=useState(false);
+  const [allowWeb,setAllowWeb]=useState(true);
   const [query,setQuery]=useState('');
   const [scope,setScope]=useState('all');
   const [personalVersion,setPersonalVersion]=useState(0);
@@ -31,7 +31,7 @@ export function KnowledgeSearch({classes,role,embedded=false}:{classes:any[];rol
     <h2>课程与正文证据检索</h2>
     {role!=='student'&&<details><summary>登记教学网址并导入正文</summary><p>无需联网搜索密钥即可登记已知网址。登记后仅保存链接，授权导入并审核发布后才提供正文。</p><form onSubmit={e=>{e.preventDefault();const f=e.currentTarget;const body=Object.fromEntries(new FormData(f));void perform(async()=>{const r:any=await api('/resources/links','POST',body);setManaged(await api('/resources/'+r.id));setNotice('网址已登记，请在下方授权导入正文');f.reset()})}}>{role==='teacher'&&<label>资料所属班级<select name="class_id" required><option value="">请选择班级</option>{classes.filter(c=>c.status==='active').map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></label>}<label>网址标题<input name="title" required maxLength={200}/></label><label>原站网址<input name="url" type="url" required maxLength={2048}/></label><label>来源与用途说明<textarea name="description" required maxLength={3000}/></label><button disabled={busy}>登记{role==='admin'?'学校共享':'班级'}网址</button></form></details>}
     {managed&&<><h3>本人资料：{managed.title}</h3><button onClick={()=>setManaged(null)}>关闭入库处理</button><ResourceVersions resource={managed} onChanged={()=>{void api('/resources/'+managed.id).then(setManaged).catch(e=>setError(e.message))}}/></>}<p>① 选择授权范围 → ② 检索正文与课程入口 → ③ 核对来源版本 → ④ 缺少正文时补充资料</p>
-    <form onSubmit={event=>{event.preventDefault();setExternal(null);perform(async()=>setLocal(await api('/retrieval/search','POST',{query,scope})))}}>
+    <form onSubmit={event=>{event.preventDefault();setExternal(null);perform(async()=>{const found:any=await api('/retrieval/search','POST',{query,scope});setLocal(found);if(!(found.results?.length||0)&&allowWeb&&searchStatus?.configured)setExternal(await api('/retrieval/supplement','POST',{query,mode:'web_allowed'}))})}}>
       <label>检索范围<select aria-label="检索范围" disabled={busy} value={scope} onChange={e=>{setScope(e.target.value);setLocal(null);setExternal(null)}}><option value="private">我的个人资料</option><option value="class">已加入班级的资料</option><option value="school">学校共享资料</option><option value="all">全部有权查看的资料</option></select></label><label>查询内容<input disabled={busy} value={query} onChange={event=>{setQuery(event.target.value);setLocal(null);setExternal(null)}} required maxLength={200}/></label>
       <p>课程目录、知识点和MOOC入口请选“学校共享资料”或“全部有权查看的资料”；“我的个人资料”只查本人文件与收藏。</p><button disabled={busy}>搜索课程与资料</button>
     </form>
@@ -46,7 +46,7 @@ export function KnowledgeSearch({classes,role,embedded=false}:{classes:any[];rol
       {local.metadata_results?.filter((item:any)=>!local.results.some((hit:any)=>hit.resource_id===item.resource_id)).map((item:any)=><div className="listrow" key={item.resource_id}><h3>{item.title}</h3><p>仅标题、标签或说明匹配；本次未检索到可引用正文。解析状态：{item.parse_status}</p><button disabled={busy} onClick={()=>perform(async()=>setDetail(await api('/resources/'+item.resource_id)))}>查看资料与处理状态</button></div>)}
       <p>如果仍缺资料，可主动搜索外部网址。学生可保存为个人链接收藏；教师可登记到班级。网页正文需另行导入审核。</p>
       {searchStatus&&<p role="status">{searchStatus.configured?'联网搜索服务已配置，点击后获取实时网址。':'自动联网搜索尚未启用；可先使用下方外部搜索入口。管理员在“模型配置 → 联网搜索服务”查看配置步骤。'}</p>}
-      <label className="choice"><input type="checkbox" checked={allowWeb} onChange={e=>setAllowWeb(e.target.checked)}/>允许将本次检索词发送至已配置的联网搜索服务</label><button disabled={busy||!allowWeb||!query.trim()||searchStatus?.configured===false} onClick={()=>perform(async()=>setExternal(await api('/retrieval/supplement','POST',{query,mode:'web_allowed'})))}>搜索外部补充网址</button>
+      <label className="choice"><input type="checkbox" checked={allowWeb} onChange={e=>setAllowWeb(e.target.checked)}/>本地没有任何匹配时，自动将检索词发送至已配置的联网搜索服务</label><button type="button" disabled={busy||!allowWeb||!query.trim()||searchStatus?.configured===false} onClick={()=>perform(async()=>setExternal(await api('/retrieval/supplement','POST',{query,mode:'web_allowed'})))}>立即重新联网搜索</button>
       {!!query.trim()&&<section aria-label="手动外部搜索"><h3>在外部网站搜索</h3><p>以下是搜索入口，不是本系统实时取得或审核的结果。找到课程网址后，可在上方“收藏个人网页链接”中保存。</p><p><a href={'https://www.bing.com/search?q='+encodeURIComponent(query+' 教程 官方文档')} target="_blank" rel="noopener noreferrer">必应搜索 ↗</a> · <a href={'https://www.baidu.com/s?wd='+encodeURIComponent(query+' 课程')} target="_blank" rel="noopener noreferrer">百度搜索 ↗</a> · <a href={'https://www.icourse163.org/search.htm?search='+encodeURIComponent(query)} target="_blank" rel="noopener noreferrer">中国大学MOOC搜索 ↗</a></p></section>}
     </>}
     {external&&<>

@@ -176,7 +176,8 @@ def fingerprint(db,student,goal_id):
         from app.services.curriculum_structure import extend_graph
         graph=extend_graph(db,cb['course_id'],json.loads(cb['mappings']),graph)
     required=closure(graph,json.loads(goal['skills']))
-    current=mastery(db,student)
+    from app.services.learner_portrait import knowledge_ratings
+    current=knowledge_ratings(db,student,mastery(db,student))
     diagnosis=one(db,"SELECT id,attempt_id FROM diagnoses WHERE goal_id=:g AND goal_version=:v AND attempt_id IS NOT NULL ORDER BY created_at DESC,rowid DESC LIMIT 1",g=goal_id,v=goal['version'])
     active=one(db,"SELECT id FROM paths WHERE goal_id=:g AND status='active'",g=goal_id)
     daily_progress=rows(db,'''SELECT d.id,d.minutes,d.local_date,d.attempt_id FROM path_daily_study d
@@ -185,5 +186,5 @@ def fingerprint(db,student,goal_id):
     project=one(db,'SELECT curriculum_snapshot_id FROM goals WHERE id=:g',g=goal_id)
     return dump({'goal':goal['version'],'budget':budget['version'],'graph':version,
                  'identity':user,'diagnosis':diagnosis,'active':active,'progress':progress,'daily_progress':daily_progress,
-                 'mastery':{skill:current.get(skill) for skill in required},
+                 'mastery':{skill:current.get(skill.removeprefix('catalog:')) for skill in required},
                  'project_scope':project['curriculum_snapshot_id'] if project else None})

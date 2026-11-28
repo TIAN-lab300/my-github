@@ -22,7 +22,6 @@ def chapter(id:str,body:Chapter,user=Depends(current_user)):
         if one(db,'SELECT id FROM learning_chapters WHERE course_id=:c AND position=:p',c=id,p=body.position):fail(409,'章节顺序已被占用')
         for sid in body.skill_ids:
             skill(db,id,sid)
-            if one(db,'SELECT skill_id FROM learning_skill_chapters WHERE skill_id=:s',s=sid):fail(409,'知识点已关联章节')
         if len(set(body.skill_ids))!=len(body.skill_ids):fail(422,'知识点不能重复')
         ident=uid();insert(db,'learning_chapters',id=ident,course_id=id,title=body.title,position=body.position)
         for sid in body.skill_ids:insert(db,'learning_skill_chapters',skill_id=sid,chapter_id=ident,course_id=id)
@@ -31,13 +30,47 @@ def chapter(id:str,body:Chapter,user=Depends(current_user)):
         audit(db,user['id'],'learning_chapter_created',ident)
     return {'id':ident}
 
+class CourseSkillLink(BaseModel):
+    skill_id:str=Field(min_length=1,max_length=200)
+    chapter_id:str|None=None
+
+
+@router.get('/admin/curriculum/skills')
+def search_shareable_skills(q:str='',user=Depends(current_user)):
+    role(user,'admin')
+    with transaction() as db:
+        return rows(db,'''SELECT s.id,s.name,c.name AS origin_course FROM curriculum_catalog_skills s
+            JOIN curriculum_catalog_courses c ON c.id=s.course_id
+            WHERE instr(lower(s.name),lower(:q))>0 OR instr(lower(s.id),lower(:q))>0
+            ORDER BY s.name,s.id LIMIT 50''',q=q.strip()[:100])
+
+
+@router.post('/admin/learning/courses/{id}/skills')
+def share_course_skill(id:str,body:CourseSkillLink,user=Depends(current_user)):
+    role(user,'admin')
+    with transaction() as db:
+        course(db,id)
+        if not one(db,'SELECT id FROM curriculum_catalog_skills WHERE id=:i',i=body.skill_id):
+            fail(404,'知识点不存在')
+        if body.chapter_id and not one(db,'SELECT id FROM learning_chapters WHERE id=:h AND course_id=:c',h=body.chapter_id,c=id):
+            fail(422,'章节不属于当前课程')
+        linked=run(db,'INSERT OR IGNORE INTO curriculum_course_skills(course_id,skill_id) VALUES(:c,:s)',c=id,s=body.skill_id)
+        if body.chapter_id:
+            run(db,'INSERT OR IGNORE INTO learning_skill_chapters(course_id,chapter_id,skill_id) VALUES(:c,:h,:s)',c=id,h=body.chapter_id,s=body.skill_id)
+        if linked.rowcount:
+            from app.services.curriculum_search import rebuild
+            rebuild(db)
+        audit(db,user['id'],'curriculum_skill_linked',id,dump({'skill_id':body.skill_id,'chapter_id':body.chapter_id}))
+    return {'ok':True}
+
+
 def course(db,ident):
     c=one(db,'SELECT * FROM curriculum_catalog_courses WHERE id=:i',i=ident)
     if not c:fail(404,'课程不存在')
     return c
 
 def skill(db,cid,sid):
-    s=one(db,'SELECT * FROM curriculum_catalog_skills WHERE course_id=:c AND id=:s',c=cid,s=sid)
+    s=one(db,'SELECT s.* FROM curriculum_course_skills cs JOIN curriculum_catalog_skills s ON s.id=cs.skill_id WHERE cs.course_id=:c AND s.id=:s',c=cid,s=sid)
     if not s:fail(422,'知识点不属于所选课程')
     return s
 
@@ -68,17 +101,19 @@ def course_question_bank(id:str,user=Depends(current_user)):
         selected=course(db,id)
         chapters=rows(db,"""SELECT id,title FROM learning_chapters
             WHERE course_id=:c ORDER BY position,id""",c=id)
-        questions=rows(db,"""SELECT q.id,q.skill_id,s.name AS skill_name,m.chapter_id,
+        questions=rows(db,"""SELECT q.id,q.skill_id,s.name AS skill_name,
+            (SELECT json_group_array(m.chapter_id) FROM learning_skill_chapters m WHERE m.skill_id=q.skill_id AND m.course_id=q.course_id) AS chapter_ids,
             q.prompt,q.options,q.answer,q.explanation,q.source,q.phase,q.kind
             FROM learning_question_versions q
-            JOIN curriculum_catalog_skills s ON s.id=q.skill_id AND s.course_id=q.course_id
-            LEFT JOIN learning_skill_chapters m ON m.skill_id=s.id AND m.course_id=s.course_id
+            JOIN curriculum_catalog_skills s ON s.id=q.skill_id
             WHERE q.course_id=:c AND q.status='published'
             ORDER BY s.name,q.phase,q.question_id,q.version DESC""",c=id)
         references=rows(db,"""SELECT id,title,url,note FROM curriculum_course_links
             WHERE course_id=:c AND platform='BIT-AI' ORDER BY title,id""",c=id)
     for question in questions:
         question['options']=json.loads(question['options'])
+        question['chapter_ids']=json.loads(question['chapter_ids'])
+        question['chapter_id']=next(iter(question['chapter_ids']),None)
     return {'assessment_mode':selected['assessment_mode'],'chapters':chapters,'questions':questions,'references':references}
 
 
@@ -158,7 +193,7 @@ def link_material(id:str,body:MaterialLink,user=Depends(current_user)):
         private=r['scope']=='private' and r['owner_id']==user['id']
         ready=v and ((v['parse_status']=='ready' and v['body'].strip()) or (r['kind']=='link' and v['parse_status']=='not_applicable'))
         if not ready or (r['status']!='published' and not private):fail(409,'请选择有权使用的已发布资料；个人资料仅本人可关联')
-        old=one(db,'SELECT id FROM learning_material_links WHERE skill_id=:s AND resource_version_id=:v',s=body.skill_id,v=v['id'])
+        old=one(db,'SELECT id FROM learning_material_links WHERE course_id=:c AND skill_id=:s AND resource_version_id=:v',c=id,s=body.skill_id,v=v['id'])
         if old:return {'id':old['id']}
         ident=uid();insert(db,'learning_material_links',id=ident,course_id=id,skill_id=body.skill_id,resource_id=r['id'],resource_version_id=v['id'],locator=body.locator)
         audit(db,user['id'],'learning_material_linked',ident)
@@ -170,7 +205,7 @@ def learning_course(id:str,user=Depends(current_user)):
         c=course(db,id)
         from app.services.course_material_access import imported_course_materials
         c['imported_materials']=imported_course_materials(db,user,id)
-        c['skills']=rows(db,'SELECT id,name,status FROM curriculum_catalog_skills WHERE course_id=:c ORDER BY id',c=id)
+        c['skills']=rows(db,'SELECT s.id,s.name,s.status FROM curriculum_course_skills cs JOIN curriculum_catalog_skills s ON s.id=cs.skill_id WHERE cs.course_id=:c ORDER BY id',c=id)
         c['chapters']=rows(db,'SELECT * FROM learning_chapters h WHERE course_id=:c AND EXISTS (SELECT 1 FROM learning_skill_chapters m WHERE m.chapter_id=h.id) ORDER BY position',c=id)
         c['project_rubrics']=[json.loads(r['payload']) for r in rows(db,'SELECT payload FROM learning_project_rubrics WHERE course_id=:c ORDER BY skill_id',c=id)]
         c['bank_releases']=rows(db,'''SELECT DISTINCT r.id,r.provenance,r.review_kind FROM learning_bank_releases r
@@ -181,9 +216,10 @@ def learning_course(id:str,user=Depends(current_user)):
             from app.services.course_material_access import visible_materials
             s['materials']=visible_materials(db,user,id,s['id'])
             if user['role']=='admin':
-                s['outdated_materials']=rows(db,"SELECT m.id,m.resource_id,m.resource_version_id,m.locator,r.title,r.current_version,r.status FROM learning_material_links m JOIN resources r ON r.id=m.resource_id WHERE m.skill_id=:s AND r.scope='school' AND m.resource_version_id!=r.current_version",s=s['id'])
-            s['question_counts']={p:one(db,"SELECT COUNT(DISTINCT question_id) n FROM learning_question_versions WHERE skill_id=:s AND phase=:p AND status='published'",s=s['id'],p=p)['n'] for p in ('diagnostic','practice','retest')}
+                s['outdated_materials']=rows(db,"SELECT m.id,m.resource_id,m.resource_version_id,m.locator,r.title,r.current_version,r.status FROM learning_material_links m JOIN resources r ON r.id=m.resource_id WHERE m.course_id=:c AND m.skill_id=:s AND r.scope='school' AND m.resource_version_id!=r.current_version",s=s['id'],c=id)
+            s['question_counts']={p:one(db,"SELECT COUNT(DISTINCT question_id) n FROM learning_question_versions WHERE course_id=:c AND skill_id=:s AND phase=:p AND status='published'",c=id,s=s['id'],p=p)['n'] for p in ('diagnostic','practice','retest')}
         if user['role']=='admin':
+            c['all_chapters']=rows(db,'SELECT id,title FROM learning_chapters WHERE course_id=:c ORDER BY position,id',c=id)
             c['question_drafts']=rows(db,"SELECT id,skill_id,prompt,status,phase,kind,options,answer,explanation,source FROM learning_question_versions WHERE course_id=:c ORDER BY created_at DESC",c=id)
             for q in c['question_drafts']:q['options']=json.loads(q['options'])
     return c
@@ -214,6 +250,38 @@ class Paper(BaseModel):
     per_skill:int=Field(default=2,ge=1,le=5)
     kind:Literal['all','choice','fill']='all'
 
+
+class GapFill(BaseModel):
+    skill_ids:list[str]=Field(min_length=1,max_length=12)
+    phase:Literal['diagnostic','practice','retest']='diagnostic'
+
+
+@router.post('/learning/courses/{id}/content-gaps/fill')
+def fill_course_content_gaps(id:str,body:GapFill,user=Depends(current_user)):
+    """Search public references and stage reusable local drafts for missing bank coverage."""
+    if len(set(body.skill_ids))!=len(body.skill_ids):fail(422,'知识点不能重复')
+    with transaction() as db:
+        course(db,id)
+        nodes=[]
+        for sid in body.skill_ids:
+            item=skill(db,id,sid)
+            count=one(db,'''SELECT COUNT(DISTINCT question_id) n FROM learning_question_versions
+                WHERE course_id=:c AND skill_id=:s AND phase=:p AND status='published' ''',c=id,s=sid,p=body.phase)['n']
+            if count==0:nodes.append({'id':sid,'name':item['name']})
+    if not nodes:
+        return {'generated':0,'message':'所选知识点已有可用题目，无需联网补齐'}
+    from app.services.public_diagnostic import fill_missing
+    report={};generated=fill_missing(nodes,report)
+    with transaction() as db:
+        # Recheck the course mapping after the network/model call.
+        for node in nodes:skill(db,id,node['id'])
+        from app.services.content_gap_filler import persist_generated
+        stored=persist_generated(db,user['id'],None,generated,body.phase+'_question')
+    return {'generated':len(generated),'stored':stored,'coverage_gaps':[
+        {'skill_id':node['id'],'name':node['name'],'reason':report.get(node['id'])}
+        for node in nodes if node['id'] in report],
+        'message':'联网内容已保存为个人资料和题库草稿；审核发布后可供正式组卷复用。'}
+
 def available_questions(db,user,course_id,skill_id,phase,kind="all"):
     candidates=rows(db,"SELECT v.* FROM learning_question_versions v WHERE course_id=:c AND skill_id=:s AND phase=:p AND status='published' AND NOT EXISTS (SELECT 1 FROM learning_question_versions newer WHERE newer.question_id=v.question_id AND newer.status='published' AND newer.version>v.version) ORDER BY question_id",c=course_id,s=skill_id,p=phase)
     if kind!='all':
@@ -235,7 +303,7 @@ def assessment_readiness(id:str,phase:Literal['diagnostic','practice','retest']=
     role(user,'student')
     with transaction() as db:
         c=course(db,id)
-        skills=rows(db,'SELECT id,name FROM curriculum_catalog_skills WHERE course_id=:c ORDER BY id',c=id)
+        skills=rows(db,'SELECT s.id,s.name FROM curriculum_course_skills cs JOIN curriculum_catalog_skills s ON s.id=cs.skill_id WHERE cs.course_id=:c ORDER BY id',c=id)
         for s in skills:
             s['available_count']=len(available_questions(db,user,id,s['id'],phase,kind)) if c['assessment_mode']!='project_rubric' or phase=='practice' else 0
     return {'phase':phase,'project_mode':c['assessment_mode']=='project_rubric','skills':skills}
@@ -348,7 +416,7 @@ def progress(id:str,user=Depends(current_user)):
     role(user,'student')
     with transaction() as db:
         course(db,id)
-        result=rows(db,'SELECT id,name FROM curriculum_catalog_skills WHERE course_id=:c ORDER BY id',c=id)
+        result=rows(db,'SELECT s.id,s.name FROM curriculum_course_skills cs JOIN curriculum_catalog_skills s ON s.id=cs.skill_id WHERE cs.course_id=:c ORDER BY id',c=id)
         for s in result:
             s['study_minutes']=one(db,'SELECT COALESCE(SUM(l.minutes),0) n FROM learning_sessions l JOIN learning_material_links m ON m.id=l.material_link_id WHERE l.student_id=:u AND m.skill_id=:s',u=user['id'],s=s['id'])['n']
             s['evaluation']=one(db,'SELECT e.* FROM learning_skill_evaluations e JOIN learning_assessments a ON a.id=e.assessment_id WHERE a.student_id=:u AND e.skill_id=:s ORDER BY a.submitted_at DESC,a.rowid DESC LIMIT 1',u=user['id'],s=s['id'])
@@ -390,9 +458,9 @@ def planning_readiness(id:str,user=Depends(current_user)):
         c=course(db,id);graph,version=graph_snapshot(db)
         mappings=rows(db,'SELECT * FROM curriculum_graph_mappings WHERE course_id=:c AND graph_version=:v',c=id,v=version)
         result=[]
-        for s in rows(db,'SELECT id,name FROM curriculum_catalog_skills WHERE course_id=:c ORDER BY id',c=id):
+        for s in rows(db,'SELECT s.id,s.name FROM curriculum_course_skills cs JOIN curriculum_catalog_skills s ON s.id=cs.skill_id WHERE cs.course_id=:c ORDER BY id',c=id):
             m=next((m for m in mappings if m['skill_id']==s['id']),None)
-            counts={p:one(db,"SELECT COUNT(DISTINCT question_id) n FROM learning_question_versions WHERE skill_id=:s AND phase=:p AND status='published'",s=s['id'],p=p)['n'] for p in ('diagnostic','practice','retest')}
+            counts={p:one(db,"SELECT COUNT(DISTINCT question_id) n FROM learning_question_versions WHERE course_id=:c AND skill_id=:s AND phase=:p AND status='published'",c=id,s=s['id'],p=p)['n'] for p in ('diagnostic','practice','retest')}
             materials=one(db,"""SELECT COUNT(*) n FROM learning_material_links l JOIN resources r ON r.id=l.resource_id
                 JOIN resource_versions v ON v.id=l.resource_version_id WHERE l.skill_id=:s AND r.status='published'
                 AND r.current_version=v.id AND v.parse_status='ready' AND v.index_status='indexed'""",s=s['id'])['n']
@@ -405,7 +473,7 @@ def planning_readiness(id:str,user=Depends(current_user)):
         goals=rows(db,'''SELECT g.id,g.title,g.status FROM goals g JOIN course_goal_bindings b ON b.goal_id=g.id
             WHERE b.course_id=:c AND g.student_id=:u ORDER BY g.created_at DESC''',c=id,u=user['id'])
         from app.services.curriculum_governance import coverage
-        inventory=coverage(db,[item['id'] for item in result])
+        inventory=coverage(db,[item['id'] for item in result],course_id=id)
         from app.services.curriculum_governance import material_availability
         for item in inventory['skills']:
             item['material_availability']=material_availability(db,user,item['skill_id'])

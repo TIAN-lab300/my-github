@@ -7,6 +7,33 @@ function FileType({filename,kind}:{filename?:string;kind?:string}){
  return <small className="tag">{kind==='link'?'外链':extension||'文件'}</small>;
 }
 
+type SharedSkill={id:string;name:string;origin_course:string};
+
+function ShareKnowledge({courseId,chapters,onSaved}:{courseId:string;chapters:{id:string;title:string}[];onSaved:()=>Promise<void>}) {
+ const [query,setQuery]=useState(''),[skills,setSkills]=useState<SharedSkill[]>([]),[message,setMessage]=useState(''),[busy,setBusy]=useState(false);
+ return <details className="listrow">
+  <summary>关联已有知识点</summary>
+  <form onSubmit={async e=>{
+   e.preventDefault();setBusy(true);setMessage('');
+   try{setSkills(await api('/admin/curriculum/skills?'+new URLSearchParams({q:query})));setMessage('已完成检索。')}
+   catch(e){setMessage((e as Error).message)}finally{setBusy(false)}
+  }}>
+   <label className="field">知识点名称<input value={query} onChange={e=>setQuery(e.target.value)} required/></label>
+   <button disabled={busy}>查找知识点</button>
+  </form>
+  {!!skills.length&&<form onSubmit={async e=>{
+   e.preventDefault();const form=new FormData(e.currentTarget);setBusy(true);setMessage('');
+   try{await api('/admin/learning/courses/'+courseId+'/skills','POST',{skill_id:form.get('skill'),chapter_id:form.get('chapter')||null});await onSaved();setMessage('知识点已关联。')}
+   catch(e){setMessage((e as Error).message)}finally{setBusy(false)}
+  }}>
+   <label className="field">选择知识点<select name="skill">{skills.map(skill=><option key={skill.id} value={skill.id}>{skill.name} · {skill.origin_course}</option>)}</select></label>
+   <label className="field">放入章节<select name="chapter"><option value="">只关联课程，暂不分章</option>{chapters.map(chapter=><option key={chapter.id} value={chapter.id}>{chapter.title}</option>)}</select></label>
+   <button className="primary" disabled={busy}>保存关联</button>
+  </form>}
+  {message&&<p role="status">{message}</p>}
+ </details>;
+}
+
 export function CourseMaterials({courseId,role,onOpen}:{courseId:string;role:string;onOpen:(id:string)=>void}){
  const [course,setCourse]=useState<any>(null),[structure,setStructure]=useState<any>(null),[chapter,setChapter]=useState(''),[target,setTarget]=useState<any>(null),[error,setError]=useState(''),[preview,setPreview]=useState<any>(null);
  const previewRef=useRef<HTMLElement>(null);
@@ -29,7 +56,7 @@ export function CourseMaterials({courseId,role,onOpen}:{courseId:string;role:str
  const unitReference=unitReferences?.[selectedChapter?.title];
  const hasCoursePrerequisites=Boolean(structure?.course_prerequisites?.length||structure?.external_requirements?.length);
  const assigned=new Set(chapters.flatMap((c:any)=>c.skills.map((s:any)=>s.id)));
- return <section className="course-materials"><h3>章节、知识点与学习资料</h3>{structure&&<p>{chapters.length} 个章节或学习单元 · {course?.skills.length??0} 个知识点 · {usesReference?outline.label:fromLectures?'按乐学课件整理':'项目目录，乐学讲次待核对'}</p>}{usesReference&&'url' in outline&&<p><a href={outline.url} target="_blank" rel="noreferrer">查看章节参考来源 ↗</a></p>}{role==='teacher'&&course&&<section className="listrow" aria-label="本地文档">
+ return <section className="course-materials"><h3>章节、知识点与学习资料</h3>{role==='admin'&&course&&<ShareKnowledge key={courseId} courseId={courseId} chapters={course.all_chapters||chapters} onSaved={load}/>} {structure&&<p>{chapters.length} 个章节或学习单元 · {course?.skills.length??0} 个知识点 · {usesReference?outline.label:fromLectures?'按乐学课件整理':'项目目录，乐学讲次待核对'}</p>}{usesReference&&'url' in outline&&<p><a href={outline.url} target="_blank" rel="noreferrer">查看章节参考来源 ↗</a></p>}{role==='teacher'&&course&&<section className="listrow" aria-label="本地文档">
  <h4>本地文档（{localDocuments.length} 份）</h4>
  {localDocuments.length?<details><summary>查看本地文档列表</summary>
   {localDocuments.map(item=><div className="material-actions material-entry" key={item.resource_id}>
