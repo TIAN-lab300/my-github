@@ -24,6 +24,7 @@ import {PublishTask} from './PublishTask';
 import {HistoricalSource} from './HistoricalSource';
 import {AuditLog} from './AuditLog';
 import {TaskSupplement} from './TaskSupplement';
+import {TaskBankComposer} from './TaskBankComposer';
 import {DiagnosisPanel} from './DiagnosisPanel';
 import {AccountPreferences} from './AccountPreferences';
 import {ResourceVersions} from './ResourceVersions';
@@ -278,6 +279,7 @@ function App() {
         content = <><GraphManager/><QuestionCandidates/></>;
     else if (page === 'audit')
         content = <AuditLog/>;
+    if(page==='assign'&&content) content=<><TaskBankComposer classes={classes} onCreated={refresh}/>{content}</>;
     if(page==='bank') content=user.role==='teacher'
         ?<><CourseQuestionBank/><details className="card"><summary>我的出题与提交审核</summary><QuestionBank role="teacher"/></details></>
         :<QuestionBank role="admin"/>;

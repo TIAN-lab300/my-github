@@ -330,3 +330,5 @@ select:not([multiple]):not([size]) {
 .planning-path-toggle span:last-child { margin-inline-start: auto; color: var(--green); font-size: .85em; }
 .planning-path-entry > section { padding: .8rem; }
 .goal-project-details{margin:12px 0;padding:10px 14px;border:1px solid var(--line);border-radius:10px;background:#f8faf8}.goal-project-details>summary{cursor:pointer;color:var(--green);list-style:none}.goal-project-details>summary::-webkit-details-marker{display:none}.goal-project-details>summary::after{content:"＋";float:right;font-size:18px;line-height:1}.goal-project-details[open]>summary::after{content:"−"}.goal-project-details[open]>summary{padding-bottom:12px;border-bottom:1px solid var(--line)}.goal-project-actions{margin-top:14px;align-items:center}.goal-project-actions button{margin:0;border-radius:9px}.goal-project-actions button.primary{box-shadow:0 3px 9px #17665322}
+.task-bank-results{display:grid;gap:10px;max-height:420px;overflow:auto;margin:16px 0;padding-right:4px}
+.task-bank-results .listrow{align-items:flex-start}

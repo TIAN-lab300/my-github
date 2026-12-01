@@ -9,6 +9,33 @@ from app.services.learning import allocate,observations,save_mastery,public_ques
 
 router=APIRouter()
 
+@router.get('/teacher/task-question-bank')
+def task_question_bank(course_id:str,chapter_id:str='',skill_id:str='',kind:str='',user=Depends(current_user)):
+    role(user,'teacher')
+    if kind not in ('','choice','fill','subjective'):fail(422,'题型筛选无效')
+    with transaction() as db:
+        # Public curriculum rows remain usable while their syllabus awaits
+        # review.  Only the question version itself must be published.
+        course=one(db,"SELECT id,name,status FROM curriculum_catalog_courses WHERE id=:c",c=course_id)
+        if not course:fail(404,'课程不存在')
+        chapters=rows(db,'SELECT id,title,position FROM learning_chapters WHERE course_id=:c ORDER BY position,id',c=course_id)
+        skills=rows(db,'''SELECT s.id,s.name FROM curriculum_course_skills cs JOIN curriculum_catalog_skills s
+            ON s.id=cs.skill_id WHERE cs.course_id=:c ORDER BY s.name,s.id''',c=course_id)
+        sql='''SELECT v.*,s.name AS skill_name FROM learning_question_versions v
+            JOIN curriculum_catalog_skills s ON s.id=v.skill_id WHERE v.course_id=:c AND v.status='published'
+            AND NOT EXISTS(SELECT 1 FROM learning_question_versions n WHERE n.question_id=v.question_id
+                AND n.status='published' AND n.version>v.version)''';params={'c':course_id}
+        if skill_id:sql+=' AND v.skill_id=:skill';params['skill']=skill_id
+        if kind:sql+=' AND v.kind=:kind';params['kind']=kind
+        if chapter_id:
+            sql+=''' AND EXISTS(SELECT 1 FROM learning_skill_chapters sc WHERE sc.course_id=v.course_id
+                AND sc.skill_id=v.skill_id AND sc.chapter_id=:chapter)''';params['chapter']=chapter_id
+        questions=rows(db,sql+' ORDER BY s.name,v.phase,v.question_id',**params)
+        for question in questions:
+            question['options']=json.loads(question['options'])
+            question['task_kind']='single' if question['kind']=='choice' else question['kind']
+    return {'course':course,'chapters':chapters,'skills':skills,'questions':questions}
+
 def validate_questions(questions):
     for q in questions:
         if q.get('kind')=='fill' and not str(q.get('answer','')).strip(): fail(422,'填空题必须设置正确答案')
@@ -18,6 +45,13 @@ def validate_questions(questions):
             answers=str(q.get('answer','')).split(',')
             if any(a not in {str(i) for i in range(len(options))} for a in answers): fail(422,'正确答案必须指向有效选项')
             if q.get('kind')!='multi' and len(answers)!=1: fail(422,'单选题只能有一个正确答案')
+
+def validate_question_versions(db,questions):
+    for question in questions:
+        version_id=question.get('question_version_id')
+        if not version_id:continue
+        current=one(db,"SELECT id FROM learning_question_versions WHERE id=:v AND status='published' AND skill_id=:s AND prompt=:p",v=version_id,s=question['skill'],p=question['prompt'])
+        if not current:fail(409,'题库题目已变化或停用，请重新选择后保存任务')
 
 def task_dto(task,teacher=False):
     t=dict(task);q=json.loads(t['questions']);t['questions']=q if teacher else public_questions(q)
@@ -50,6 +84,7 @@ def create(body:TaskInput,user=Depends(current_user)):
     validate_questions([q.model_dump() for q in body.questions])
     with transaction() as db:
         class_access(db,user,body.class_id,True)
+        validate_question_versions(db,[q.model_dump() for q in body.questions])
         if body.resource_id:
             r=resource_access(db,user,body.resource_id)
             if r['class_id']!=body.class_id or r['status']!='published': fail(422,'只能关联本班已发布资料')
@@ -69,6 +104,7 @@ def publish(id:str,user=Depends(current_user)):
         if t['status']!='draft': fail(409,'只有草稿可以发布')
         if datetime.fromisoformat(t['due_at'])<=datetime.now(timezone.utc): fail(422,'截止时间已过，请先修改草稿')
         validate_questions(json.loads(t['questions']))
+        validate_question_versions(db,json.loads(t['questions']))
         if t['mode']=='code' and not json.loads(t['code_cases']):fail(422,'代码任务缺少测试用例')
         if t['resource_id']:
             resource=resource_access(db,user,t['resource_id'])
@@ -240,7 +276,11 @@ def review(id:str,body:Review,user=Depends(current_user)):
         insert(db,'grades',id=uid(),attempt_id=id,version=version,score=body.score,comment=body.comment,grader_id=user['id'],created_at=now())
         for i,q in enumerate(questions):
             run(db,'INSERT INTO observations VALUES(:id,:a,:u,:c,:s,:v,:seq) ON CONFLICT(attempt_id,skill,sequence) DO UPDATE SET correct=:v',id=uid(),a=id,u=a['student_id'],c=a['class_id'],s=q['skill'],v=int(body.score>=.75),seq=1000+i)
-        feedback=json.loads(a['feedback']);feedback.append({'review_version':version,'score':body.score,'comment':body.comment,'rubric':'0至1分；达到0.75映射为达标观察（rubric-v1）'})
-        run(db,"UPDATE attempts SET status='scored',score=:s,feedback=:f WHERE id=:id",s=body.score,f=dump(feedback),id=id)
+        feedback=json.loads(a['feedback']);objective=[item for item in feedback if item.get('correct') is not None]
+        total=len(json.loads(a['questions']))
+        overall=(sum(int(item['correct']) for item in objective)+body.score*len(questions))/total
+        feedback.append({'review_version':version,'subjective_score':body.score,'score':overall,'comment':body.comment,
+                         'rubric':'主观题按0至1评分；总分按全部题目等权合并，0.75为主观题达标线（rubric-v2）'})
+        run(db,"UPDATE attempts SET status='scored',score=:s,feedback=:f WHERE id=:id",s=overall,f=dump(feedback),id=id)
         save_mastery(db,a['student_id'],a['class_id']);audit(db,user['id'],'grade_reviewed',id)
     return {'ok':True,'grade_version':version}

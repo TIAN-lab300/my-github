@@ -87,7 +87,7 @@ class Question(BaseModel):
     course_id:str
     skill_id:str
     prompt:str=Field(min_length=1,max_length=4000)
-    kind:Literal['choice','fill']='choice'
+    kind:Literal['choice','fill','subjective']='choice'
     options:list[str]=Field(min_length=1,max_length=8)
     answer:StrictInt=0
     explanation:str=Field(min_length=1,max_length=4000)
@@ -124,6 +124,8 @@ def create_question(body:Question,user=Depends(current_user)):
     if body.kind=='choice' and len(body.options)<2:fail(422,'单选题至少需要两个选项')
     if body.kind=='fill' and (body.phase=='diagnostic' or body.answer!=0):
         fail(422,'填空题当前用于课程练习或重测')
+    if body.kind=='subjective' and (body.phase!='practice' or len(body.options)<2):
+        fail(422,'主观题仅用于教师布置的练习，且至少需要两个评分要点')
     with transaction() as db:
         skill(db,body.course_id,body.skill_id)
         qid=uid();vid=uid()
@@ -283,7 +285,7 @@ def fill_course_content_gaps(id:str,body:GapFill,user=Depends(current_user)):
         'message':'联网内容已保存为个人资料和题库草稿；审核发布后可供正式组卷复用。'}
 
 def available_questions(db,user,course_id,skill_id,phase,kind="all"):
-    candidates=rows(db,"SELECT v.* FROM learning_question_versions v WHERE course_id=:c AND skill_id=:s AND phase=:p AND status='published' AND NOT EXISTS (SELECT 1 FROM learning_question_versions newer WHERE newer.question_id=v.question_id AND newer.status='published' AND newer.version>v.version) ORDER BY question_id",c=course_id,s=skill_id,p=phase)
+    candidates=rows(db,"SELECT v.* FROM learning_question_versions v WHERE course_id=:c AND skill_id=:s AND phase=:p AND status='published' AND kind!='subjective' AND NOT EXISTS (SELECT 1 FROM learning_question_versions newer WHERE newer.question_id=v.question_id AND newer.status='published' AND newer.version>v.version) ORDER BY question_id",c=course_id,s=skill_id,p=phase)
     if kind!='all':
         candidates=[question for question in candidates if question['kind']==kind]
     if phase=='retest':

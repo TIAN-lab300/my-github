@@ -37,6 +37,7 @@ class Question(BaseModel):
     answer: str = Field(default='',max_length=2000)
     explanation: str = Field(default='',max_length=2000)
     kind: Literal['single','boolean','fill','multi','subjective'] = 'single'
+    question_version_id: str | None = Field(default=None,max_length=100)
 
 class CodeCase(BaseModel):
     stdin: str = Field(default='',max_length=2000)
