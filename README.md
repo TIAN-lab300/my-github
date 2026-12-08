@@ -10,27 +10,11 @@
 
 ## Windows安装与启动
 
-推荐Python 3.11+；项目提供本地Node 22开发依赖，不修改系统Node。生产构建完成后只需Python。
+Windows 试用部署请按 [安装与启动说明](RUNNING.md) 操作，使用 `scripts/install.ps1` 安装依赖，再用 `scripts/init.ps1` 初始化管理员，最后运行 `scripts/start.ps1`。
 
-```powershell
-python -m venv .venv
-.venv/Scripts/python -m pip install -r backend/requirements-lock.txt
-$env:PYTHONPATH = 'backend'
-.venv/Scripts/python -m app.cli demo
-Set-Location frontend
-npm ci --registry=https://registry.npmjs.org
-npm run build
-Set-Location ..
-powershell -ExecutionPolicy Bypass -File scripts/start.ps1
-```
+部署包已包含前端构建，不需要安装 Node。源码开发需要另外安装前端依赖并构建。演示账号只在明确使用 `scripts/init.ps1 -Demo` 时创建，请勿用于正式数据环境。
 
-打开 [本机平台](http://127.0.0.1:8000)，接口文档为 [OpenAPI](http://127.0.0.1:8000/docs)，停止服务按Ctrl+C。默认只允许本机访问。开发前端可在frontend运行 `npm run dev`，5173端口代理API到8000。
-
-初始化只显示一次随机临时密码，账号为admin、teacher、teacher2、student、student2，首次登录必须改密。demo可重复执行，不覆盖已有密码。只需要管理员时使用 `app.cli init`。
-
-本工作区的初始账号已保存到未提交的 `backend/data/initial-accounts.txt`；浏览器验证已更改student/teacher/admin密码并同步回该文件。此文件含凭据，勿公开或提交。
-
-若Anaconda的venv未能安装pip，可用系统pip：`python -m pip --python .venv/Scripts/python.exe install -r backend/requirements-lock.txt`。
+另见 [使用说明](docs/deployment/使用说明.md)、[升级备份恢复](docs/deployment/升级备份恢复.md) 和 [版本说明](docs/deployment/版本说明.md)。
 
 ## 操作流程
 

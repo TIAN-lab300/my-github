@@ -6,6 +6,18 @@ from app.services.course_links import course_links
 def normalize(text):
     return re.sub(r'\s+','',unicodedata.normalize('NFKC',text)).casefold()
 
+def refresh_course(db,course_id):
+    """Refresh one course's metadata, without importing or changing course links."""
+    c=one(db,'SELECT id,name FROM curriculum_catalog_courses WHERE id=:c',c=course_id)
+    if not c:return
+    skills=rows(db,'SELECT s.name FROM curriculum_course_skills cs JOIN curriculum_catalog_skills s ON s.id=cs.skill_id WHERE cs.course_id=:c',c=course_id)
+    chapters=rows(db,'SELECT title FROM learning_chapters WHERE course_id=:c',c=course_id)
+    links=rows(db,'SELECT title,school,note FROM curriculum_course_links WHERE course_id=:c',c=course_id)
+    text=normalize(' '.join([c['name'],*(s['name'] for s in skills),*(ch['title'] for ch in chapters),*(l['title']+' '+l['school']+' '+l['note'] for l in links)]))
+    text=re.sub(r'([\u4e00-\u9fff])',r' \1 ',text)
+    run(db,'DELETE FROM curriculum_search_index WHERE course_id=:c',c=course_id)
+    run(db,'INSERT INTO curriculum_search_index(course_id,body) VALUES(:c,:b)',c=course_id,b=text)
+
 def rebuild(db):
     for cid,links in course_links().items():
         if not one(db,'SELECT id FROM curriculum_catalog_courses WHERE id=:c',c=cid):continue

@@ -115,7 +115,8 @@ def planning_scope_warning(db,gid):
     ctx=context(db,gid)
     if not ctx or not json.loads(ctx['skill_ids']):return None
     current=one(db,'SELECT id FROM curriculum_relation_versions WHERE active=1')
-    if ctx['relation_version']!=(current['id'] if current else None):
+    from app.services.prerequisite_semantics import mandatory_changed
+    if ctx['relation_version']!=(current['id'] if current else None) and mandatory_changed(db,ctx['relation_version'],current['id'] if current else None):
         return '课程库的先修版本与本项目保存时不同，仍按已确认的旧先修关系排期。'
     return None
 
@@ -125,12 +126,15 @@ def validate_scope(db,gid):
     tracked=one(db,'SELECT goal_id FROM goal_curriculum_dependencies WHERE goal_id=:g LIMIT 1',g=gid)
     if tracked:
         delta=changes(db,gid)
+        from app.services.prerequisite_semantics import required_payload_changed
+        delta=[item for item in delta if item['type']!='prerequisites' or required_payload_changed(db,item['old_revision'],item['new_revision'])]
         if any(item['type'] in ('skill','prerequisites') for item in delta):
             fail(409,'目标依赖的知识或先修关系已有变化，请复核范围','PROJECT_SCOPE_CHANGED')
         return
     ctx=context(db,gid)
     current=one(db,'SELECT id FROM curriculum_relation_versions WHERE active=1')
-    if ctx and ctx['relation_version']!=(current['id'] if current else None):fail(409,'工程目标的先修版本已变化，请重新解析并确认范围','PROJECT_SCOPE_CHANGED')
+    from app.services.prerequisite_semantics import mandatory_changed
+    if ctx and ctx['relation_version']!=(current['id'] if current else None) and mandatory_changed(db,ctx['relation_version'],current['id'] if current else None):fail(409,'工程目标的先修版本已变化，请重新解析并确认范围','PROJECT_SCOPE_CHANGED')
 
     if ctx:
         from app.services.curriculum_governance import bind_dependencies
@@ -178,7 +182,8 @@ def confirm(proposal,user,body,connection=None):
             selected=body.get('skill_ids',analysis['skill_ids'])
             if not isinstance(selected,list) or any(not isinstance(s,str) for s in selected) or not set(selected)<=set(s['id'] for s in analysis['skills']):fail(422,'确认范围只能选择本提案中的知识点')
             expanded,relation=scope(db,selected)
-            if relation!=analysis['relation_version']:fail(409,'解析后先修版本变化，请重新解析')
+            from app.services.prerequisite_semantics import mandatory_changed
+            if relation!=analysis['relation_version'] and mandatory_changed(db,analysis['relation_version'],relation):fail(409,'解析后先修版本变化，请重新解析')
         try:values=GoalInput(title=body.get('title',p['description'][:200]),due_date=body.get('due_date'),weekly_minutes=body.get('weekly_minutes'),preference=body.get('preference','unspecified'),class_id=body.get('class_id'))
         except Exception:fail(422,'目标标题、截止日期或时间预算格式错误')
         # Existing date/budget validation is reused without submitting catalogue IDs to the legacy global graph.
@@ -290,8 +295,9 @@ def auto_replan_once():
             idem_key='system:'+ctx['goal_id']+':'+key
             if one(db,"SELECT id FROM agent_runs WHERE actor_id=:u AND kind='replan' AND idem_key=:k",u=ctx['student_id'],k=idem_key):
                 continue
+            from app.services.planning_run_sequence import next_run_number
             rid=uid();insert(db,'agent_runs',id=rid,actor_id=ctx['student_id'],goal_id=ctx['goal_id'],kind='replan',status='queued',
-                idem_key=idem_key,execution_mode=ctx['auto_mode'],created_at=now())
+                idem_key=idem_key,execution_mode=ctx['auto_mode'],created_at=now(),sequence_number=next_run_number(db,ctx['goal_id']))
             audit(db,ctx['student_id'],'system_replan_preview_queued',ctx['goal_id'],rid);queued=rid;break
     if queued:
         from app.services.planning import execute

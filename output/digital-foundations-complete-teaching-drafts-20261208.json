@@ -1,0 +1,213 @@
+{
+  "course_id": "public-C05",
+  "course_label": "数字逻辑",
+  "source_marker": "digital-foundations-draft-20261208",
+  "units": [
+    {
+      "skill_id": "public-C05-K001",
+      "title": "数制与编码",
+      "body": "数制描述数值的记号和位权，编码描述对象与位模式之间的对应规则。二进制每位取0或1，位权为二的幂；十六进制每位有十六种取值，可紧凑地表达四位二进制。表示方法变化不改变被表示的同一个数值。\n\n无符号n位二进制数可表示0至2的n次方减一，而补码使用同样数量的位模式表示一定范围的有符号整数。讨论补码必须固定宽度，否则最高位的解释及范围并不确定。\n\n以四位补码为例，范围是-8至7，1111表示-1；同样的1111若按四位无符号数解释则为15。因此进行转换前先说明位宽和有无符号约定。本节不把编码值当作字符本身，也不把补码加法溢出理解为数学整数无限范围内的运算。",
+      "source_url": "https://www.allaboutcircuits.com/textbook/",
+      "questions": [
+        {
+          "skill_id": "public-C05-K001",
+          "kind": "choice",
+          "phase": "diagnostic",
+          "prompt": "4位无符号二进制数的最大值是多少？",
+          "options": [
+            "15",
+            "16",
+            "7",
+            "8"
+          ],
+          "answer": 0,
+          "explanation": "四位共有16种位模式，表示从0到15；16需要第五位。"
+        },
+        {
+          "skill_id": "public-C05-K001",
+          "kind": "choice",
+          "phase": "practice",
+          "prompt": "无符号二进制1010表示哪个十进制数？",
+          "options": [
+            "8",
+            "12",
+            "5",
+            "10"
+          ],
+          "answer": 3,
+          "explanation": "位权分别为8、4、2、1，1010等于8+2=10。"
+        },
+        {
+          "skill_id": "public-C05-K001",
+          "kind": "choice",
+          "phase": "retest",
+          "prompt": "固定4位、按二进制补码解释，1111表示什么数？",
+          "options": [
+            "7",
+            "-8",
+            "-1",
+            "15"
+          ],
+          "answer": 2,
+          "explanation": "四位补码1111表示-1；15是无符号解释，-8对应1000。"
+        }
+      ]
+    },
+    {
+      "skill_id": "public-C05-K002",
+      "title": "布尔代数",
+      "body": "布尔代数在二值集合上定义与、或、非等运算，用于表达数字逻辑关系。本单元约定+表示逻辑或、·表示逻辑与、¬表示逻辑非，不能把这些符号机械替换为普通整数的加乘计算。例如A+A=A，不会得到整数意义上的2A。\n\n基本恒等式包括A·1=A、A+0=A、A+¬A=1和A·¬A=0。德摩根律给出¬(A·B)=¬A+¬B及¬(A+B)=¬A·¬B。验证等价时应覆盖所有输入组合，而不是只挑一组碰巧相同的结果。\n\n表达式等价保证在理想二值逻辑下各输入组合的输出一致，不自动保证两种电路实现的延迟、功耗或瞬态毛刺完全一致。本节只研究逻辑函数，不把物理电平细节混入二值代数恒等式。",
+      "source_url": "https://www.allaboutcircuits.com/textbook/",
+      "questions": [
+        {
+          "skill_id": "public-C05-K002",
+          "kind": "choice",
+          "phase": "diagnostic",
+          "prompt": "按布尔代数，+表示逻辑或，A+A等于什么？",
+          "options": [
+            "0",
+            "1",
+            "¬A",
+            "A"
+          ],
+          "answer": 3,
+          "explanation": "或运算满足幂等律，无论A取0或1，A+A都等于A。"
+        },
+        {
+          "skill_id": "public-C05-K002",
+          "kind": "choice",
+          "phase": "practice",
+          "prompt": "在二值布尔代数中，A·¬A恒等于什么？",
+          "options": [
+            "A",
+            "¬A",
+            "0",
+            "1"
+          ],
+          "answer": 2,
+          "explanation": "A与其否定不可能同时为1，所以逻辑与恒为0。"
+        },
+        {
+          "skill_id": "public-C05-K002",
+          "kind": "choice",
+          "phase": "retest",
+          "prompt": "德摩根律中，¬(A+B)等价于什么？",
+          "options": [
+            "A+B",
+            "¬A·¬B",
+            "¬A+¬B",
+            "A·B"
+          ],
+          "answer": 1,
+          "explanation": "对逻辑或整体取反，得到两输入分别取反后的逻辑与。"
+        }
+      ]
+    },
+    {
+      "skill_id": "public-C05-K003",
+      "title": "逻辑门与真值表",
+      "body": "理想逻辑门把二值输入映射为二值输出。与门仅在所有输入为1时输出1，或门在至少一个输入为1时输出1，非门对单个输入取反。二输入异或门在两个输入不同时输出1，与相容逻辑或不同。\n\n真值表枚举所有输入组合。一个具有n个独立二值输入的组合逻辑函数有2的n次方行输入组合，输出由函数确定。二输入与非门是与运算的反相结果，只有输入均为1时输出0。\n\n阅读门电路时先从输入沿连线计算中间结果，再得到输出；不要把门的名称和反相圆点忽略。这里使用理想二值、稳态、无存储的组合逻辑模型，不讨论传播延迟期间的瞬态或电气阈值规范。",
+      "source_url": "https://www.allaboutcircuits.com/textbook/",
+      "questions": [
+        {
+          "skill_id": "public-C05-K003",
+          "kind": "choice",
+          "phase": "diagnostic",
+          "prompt": "二输入与门的输入为1和0时，理想稳态输出是什么？",
+          "options": [
+            "同时为0和1",
+            "由输入名称决定",
+            "0",
+            "1"
+          ],
+          "answer": 2,
+          "explanation": "与门需要两个输入都为1才输出1，1与0得到0。"
+        },
+        {
+          "skill_id": "public-C05-K003",
+          "kind": "choice",
+          "phase": "practice",
+          "prompt": "3个独立二值输入的组合逻辑函数，完整真值表应有多少行输入组合？",
+          "options": [
+            "9行",
+            "8行",
+            "3行",
+            "6行"
+          ],
+          "answer": 1,
+          "explanation": "每个输入两种取值，共2³=8种组合。"
+        },
+        {
+          "skill_id": "public-C05-K003",
+          "kind": "choice",
+          "phase": "retest",
+          "prompt": "二输入异或门在两个输入均为1时输出什么？",
+          "options": [
+            "0",
+            "1",
+            "保持上一时刻值",
+            "输出等于输入数目2"
+          ],
+          "answer": 0,
+          "explanation": "异或在输入不同时为1，1与1相同所以输出0；它不是带记忆的存储元件。"
+        }
+      ]
+    },
+    {
+      "skill_id": "public-C05-K004",
+      "title": "逻辑表达式化简",
+      "body": "化简寻找与原函数逻辑等价但结构更简洁的表达式。可用布尔恒等式或卡诺图等方法，前提是保留全部规定输入上的输出。不能仅因为一个式子更短就认为它与原式等价。\n\n吸收律A+A·B=A，因为A为1时两式都为1，A为0时两式都为0。分配与互补也常用于化简，例如A·B+A·¬B=A·(B+¬B)=A。展开与提取公因子时需保持符号含义为逻辑或和与。\n\n化简结果在特定代价模型下可能更优，但“文字项更少”不自动意味着任意器件库下延迟最低或不存在毛刺。若使用无关项，应先说明哪些输入组合不受输出约束。本节不引入无关项，仅讨论全部输入均已规定的二值函数。",
+      "source_url": "https://www.allaboutcircuits.com/textbook/",
+      "questions": [
+        {
+          "skill_id": "public-C05-K004",
+          "kind": "choice",
+          "phase": "diagnostic",
+          "prompt": "布尔代数中，+为或、·为与，A+A·B可以化简为什么？",
+          "options": [
+            "A+B",
+            "A",
+            "B",
+            "A·B"
+          ],
+          "answer": 1,
+          "explanation": "由吸收律等于A：当A为0两项均0，当A为1整体为1，与B无关。"
+        },
+        {
+          "skill_id": "public-C05-K004",
+          "kind": "choice",
+          "phase": "practice",
+          "prompt": "对二值变量A、B，A·B+A·¬B等价于什么？",
+          "options": [
+            "A",
+            "B",
+            "0",
+            "¬A"
+          ],
+          "answer": 0,
+          "explanation": "提取A后得到A·(B+¬B)=A·1=A。"
+        },
+        {
+          "skill_id": "public-C05-K004",
+          "kind": "choice",
+          "phase": "retest",
+          "prompt": "要验证两个含A、B的布尔式对所有二值输入等价，应检查什么？",
+          "options": [
+            "只检查A=0、B=0一组",
+            "只比较两个式子的字符数",
+            "只要求两式都包含A和B",
+            "四种A、B输入组合的输出全部一致"
+          ],
+          "answer": 3,
+          "explanation": "二个独立二值变量有四种组合，等价要求每一种输出都相同。"
+        }
+      ]
+    }
+  ],
+  "units_count": 4,
+  "questions_count": 12,
+  "human_review_complete": false,
+  "publish_allowed": false,
+  "coverage_scope": "本批仅覆盖首章：数制与逻辑基础；不代表整门课程内容已齐备。",
+  "source_scope": "正文题目为项目原创导学，链接为补充阅读，非来源翻译或学校大纲核准。"
+}

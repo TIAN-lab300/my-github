@@ -1,0 +1,22 @@
+{
+  "snapshot_date": "2026-12-08",
+  "purpose": "Source-only snapshot of the local Zhixing project on an isolated teammate-repository branch",
+  "base_commit": "4b6b9ea082240d6835a044ddc3fafe46866b3741",
+  "branch": "codex/zhixing-local-update-20261208-01",
+  "validation": {
+    "frontend_typescript_no_emit": "passed",
+    "focused_backend_tests": {
+      "files": ["test_question_review_payload.py", "test_question_review_only.py", "test_option_order.py"],
+      "passed": 21,
+      "scope": "Targeted checks only; not a claim that the entire project test suite passes"
+    }
+  },
+  "excluded": ["live databases", "uploads and user records", "API keys and private environment files", "local acceptance reports", "virtual environments", "node_modules", "installer caches"],
+  "curriculum_drafts": {
+    "included_as_authored_json_only": true,
+    "human_review_complete": false,
+    "published": false,
+    "automatic_import_on_startup": false
+  },
+  "note": "No default-branch update or merge is part of this snapshot. Initialize a separate database when installing on another computer."
+}

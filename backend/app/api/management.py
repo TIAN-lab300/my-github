@@ -35,64 +35,15 @@ def curriculum_teaching_review(user=Depends(current_user)):
 @router.post('/admin/curriculum/prerequisites', status_code=201)
 def add_curriculum_prerequisite(body: dict, user=Depends(current_user)):
     role(user, 'admin')
-    from hashlib import sha256
-    from app.services.curriculum_structure import topological_order
-
-    level = body.get('level')
-    kind = body.get('kind')
-    before, after = body.get('before_id'), body.get('after_id')
-    reason = body.get('reason')
-    if level not in ('course', 'skill') or kind not in ('required', 'recommended'):
-        fail(422, '请选择关系层级和类型')
-    if not all(isinstance(value, str) and value.strip() for value in (before, after, reason)):
-        fail(422, '请选择先修与目标，并填写依据')
-    reason = reason.strip()
-    if len(reason) > 1000 or before == after:
-        fail(422, '先修与目标须不同，依据最多1000字')
-
-    edge_tables = {
-        'course': 'curriculum_course_prerequisites',
-        'skill': 'curriculum_skill_prerequisites',
-        'chapter': 'curriculum_chapter_prerequisites',
-    }
-    node_table = 'curriculum_catalog_courses' if level == 'course' else 'curriculum_catalog_skills'
+    from app.api.prerequisite_maintenance import Change
+    from app.services import prerequisite_maintenance as maintenance
+    try:
+        change=Change(**{**body,'operation':'add'}).model_dump()
+    except ValidationError:fail(422,'请选择关系层级、两个真实对象、类型，并填写依据')
     with transaction() as db:
-        nodes = rows(db, f'SELECT * FROM {node_table} WHERE id IN (:b,:a)', b=before, a=after)
-        if len(nodes) != 2:
-            fail(422, '先修或目标不存在')
-        if level == 'skill' and nodes[0]['course_id'] != nodes[1]['course_id']:
-            fail(422, '知识点先修须属于同一门课，跨课程依赖请添加课程先修')
-        active = one(db, 'SELECT id FROM curriculum_relation_versions WHERE active=1')
-        old_id = active['id'] if active else None
-        edges = {
-            tier: rows(db, f'SELECT before_id,after_id,kind,reason FROM {table} WHERE version_id=:v ORDER BY before_id,after_id', v=old_id)
-            for tier, table in edge_tables.items()
-        }
-        if any(edge['before_id'] == before and edge['after_id'] == after for edge in edges[level]):
-            fail(409, '这条先修关系已存在')
-        new_edge = dict(before_id=before, after_id=after, kind=kind, reason=reason)
-        edges[level].append(new_edge)
-        edges[level].sort(key=lambda edge: (edge['before_id'], edge['after_id']))
-        endpoints = {edge[key] for edge in edges[level] for key in ('before_id', 'after_id')}
-        try:
-            topological_order(endpoints, edges[level])
-        except ValueError:
-            fail(409, '这条关系会形成循环先修，请核对方向')
-        external = rows(db, """SELECT course_id,name,kind,reason FROM curriculum_external_requirements
-            WHERE version_id=:v ORDER BY course_id,name""", v=old_id)
-        digest = sha256(dump({'edges': edges, 'external': external}).encode()).hexdigest()
-        version = uid()
-        insert(db, 'curriculum_relation_versions', id=version, payload_hash=digest,
-               basis='管理员新增先修关系；'+reason, created_at=now())
-        for tier, table in edge_tables.items():
-            for edge in edges[tier]:
-                insert(db, table, version_id=version, **edge)
-        for item in external:
-            insert(db, 'curriculum_external_requirements', version_id=version, **item)
-        run(db, 'UPDATE curriculum_relation_versions SET active=0 WHERE active=1')
-        run(db, 'UPDATE curriculum_relation_versions SET active=1 WHERE id=:i', i=version)
-        audit(db, user['id'], 'curriculum_prerequisite_added', version, dump({'level': level, **new_edge}))
-    return {'id': version, 'level': level, **new_edge}
+        preview,_,_=maintenance.prepare(db,change)
+        result=maintenance.apply(db,change,user['id'],preview['base_version'],preview['preview_token'])
+    return {'id':result['id'],'level':change['level'],**result['change']['proposed']}
 
 
 @router.patch('/resources/{id}')
@@ -131,6 +82,7 @@ def task_edit(id:str,body:dict,user=Depends(current_user)):
         merged=task_dto(t,True);merged.update(body)
         try: validated=TaskInput(**merged)
         except ValidationError: fail(422,'任务字段不合法，请检查标题、时间、题目和接收人')
+        if validated.mode!='quiz':validated=validated.model_copy(update={'questions':[]})
         if validated.class_id!=t['class_id']: fail(422,'草稿不能变更所属班级')
         try: due=datetime.fromisoformat(validated.due_at)
         except ValueError: fail(422,'截止时间不合法')
@@ -138,14 +90,25 @@ def task_edit(id:str,body:dict,user=Depends(current_user)):
         if validated.mode=='code' and not validated.code_cases:fail(422,'代码任务至少需要一个测试用例')
         if validated.mode=='quiz' and not validated.questions: fail(422,'测验至少需要一道题')
         if len({q.id for q in validated.questions})!=len(validated.questions): fail(422,'题目编号不能重复')
+        if any(q.kind=='subjective' for q in validated.questions) and len(validated.questions)!=1: fail(422,'主观复核任务仅支持一道题目')
+        binding=one(db,'SELECT * FROM task_open_rubric_bindings WHERE task_id=:i',i=id)
+        if binding:
+            old=json.loads(t['questions']);new=[q.model_dump() for q in validated.questions]
+            from app.services.question_scope import context
+            if len(new)!=1 or len(old)!=1 or context(new[0])!=context(old[0]):
+                fail(409,'已启用评分版本的任务不可修改题目，如需调整请删除草稿重建')
         validate_questions([q.model_dump() for q in validated.questions])
+        from app.services.question_scope import validate_scope
+        for question in validated.questions:
+            validate_scope(db,question.model_dump())
         members={m['user_id'] for m in rows(db,"SELECT user_id FROM memberships WHERE class_id=:c AND status='active'",c=t['class_id'])}
         if not set(validated.recipients)<=members: fail(422,'接收人必须是本班有效成员')
         if validated.resource_id:
             resource=resource_access(db,user,validated.resource_id)
             if resource['class_id']!=t['class_id'] or resource['status']!='published': fail(422,'只能关联本班已发布资料')
         run(db,'UPDATE tasks SET title=:title,description=:description,minutes=:minutes,due_at=:due_at,questions=:questions,recipients=:recipients,code_cases=:code_cases,version=version+1 WHERE id=:id',id=id,title=validated.title,description=validated.description,minutes=validated.minutes,due_at=validated.due_at,questions=dump([q.model_dump() for q in validated.questions]),recipients=dump(validated.recipients),code_cases=dump([case.model_dump() for case in validated.code_cases]))
-        audit(db,user['id'],'task_draft_updated',id)
+        sources=[q.bank_version_id for q in validated.questions if q.bank_version_id]
+        audit(db,user['id'],'task_draft_updated',id,detail='题库选题:'+','.join(sources) if sources else None)
     return {'ok':True}
 
 @router.get('/admin/graphs')

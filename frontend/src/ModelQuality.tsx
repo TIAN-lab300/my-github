@@ -1,5 +1,6 @@
 import {useEffect,useState} from 'react';
 import {api,ApiError} from './api';
+import {PilotContentReview} from './PilotContentReview';
 
 function qualityError(error:unknown){
   if(error instanceof ApiError&&error.status===404&&error.message==='Not Found')return '当前后端没有新版质量评价接口，可能仍在运行旧服务。请关闭原服务窗口，从 D:\\卓越工程 重新运行“启动云端搜索版.cmd”，然后刷新页面重试。仅刷新网页不会更新后端。';
@@ -14,6 +15,10 @@ export function ModelQuality({configId,onChanged}:{configId:string;onChanged?:()
   const [message,setMessage]=useState('');
   const [busy,setBusy]=useState(false);
   const [job,setJob]=useState<any>(null);
+  const [pilotTopic,setPilotTopic]=useState('functions');
+  const [pilotScenario,setPilotScenario]=useState('default');
+  const [materialVersion,setMaterialVersion]=useState('v1');
+  const [pilot,setPilot]=useState<any>(null);
   const base='/admin/model-configs/'+configId+'/quality-reports';
   async function load(){setReports(await api<any[]>(base))}
   useEffect(()=>{load().catch(error=>setMessage(error.message))},[configId]);
@@ -40,6 +45,14 @@ export function ModelQuality({configId,onChanged}:{configId:string;onChanged?:()
     <p>当前判据 teaching-v4：覆盖9种目标/先修组合，核对具体素材、题量、快照、复习与先修门控。旧报告仅留作历史，不等同新版通过；该报告也不代替辅导专项验收。</p>
     <button disabled={busy||['queued','running'].includes(job?.status)} onClick={async()=>{if(!window.confirm('将调用已配置模型执行新版60场景评价，每例失败时最多再修复2次（最多180次评价请求，JSON格式修复还可能额外调用），会消耗API额度。完成后仍须逐例复核，不会自动激活。确认开始？'))return;setBusy(true);try{const r:any=await api('/admin/model-configs/'+configId+'/quality-runs','POST',{confirmed:true});setJob(r);localStorage.setItem('zhixing-quality-job:'+configId,r.id);setMessage('评价已开始，可保留页面查看进度')}catch(e){setMessage(qualityError(e))}finally{setBusy(false)}}}>运行新版60场景评价</button>
     {job&&<p role="status">评价进度 {job.completed_cases||0}/{job.total||60} · {job.status} · 硬判据通过{job.passed_count||0}项{job.error?' · '+job.error:''}</p>}
+    <div><label>结构化活动单场景试评主题 <select value={pilotTopic} disabled={busy} onChange={event=>setPilotTopic(event.target.value)}><option value="functions">函数</option><option value="recursion">递归</option><option value="stack">调用栈</option><option value="network">企业远程接入</option><option value="graphics">三维场景光照</option><option value="data">传感器数据分析</option><option value="database">数据库事务隔离</option><option value="testing">接口边界测试</option></select></label>
+      <label>试评学习状态 <select disabled={busy} value={pilotScenario} onChange={e=>setPilotScenario(e.target.value)}><option value="default">先修未知</option><option value="weak">先修薄弱</option><option value="mastered">先修已掌握</option><option value="low_budget">预算不足（不调用模型）</option><option value="missing_source">目标资料缺失（不调用模型）</option></select></label>
+      <label>试评素材版本 <select disabled={busy} value={materialVersion} onChange={e=>setMaterialVersion(e.target.value)}><option value="v1">v1 旧基线</option><option value="v2">v2 候选（仅五领域）</option><option value="v3">v3 分角色候选（仅五领域）</option></select></label>
+      <button type="button" disabled={busy} onClick={async()=>{setBusy(true);setPilot(null);try{const result=await api('/admin/model-configs/'+configId+'/quality-v5-pilot','POST',{topic:pilotTopic,scenario:pilotScenario,material_version:materialVersion});setPilot(result);setMessage('单场景试评已保存；请人工核对活动内容。')}catch(error){setMessage(qualityError(error))}finally{setBusy(false)}}}>运行 teaching-v5 单场景试评</button>
+      <p>通过前置检查后调用云端模型；预算或资料不足不调用。结果只保存为隔离试评，不创建学习路径或正式质量报告。</p>
+      {pilot&&<details open><summary>试评结果 · {pilot.report.case_id} · {pilot.report.outcome.valid?'结构校验通过 · 内容待审核':pilot.report.outcome.release_status==='blocked_model_error'?'模型调用失败':pilot.report.outcome.release_status==='blocked_precondition'?'前置检查阻止 · 未调用模型':'结构校验未通过'}</summary><pre style={{whiteSpace:'pre-wrap'}}>{JSON.stringify({素材版本:pilot.report.material_version||'v1（历史）',学习状态:pilot.report.scenario,服务端决策:pilot.report.server_decision,是否调用模型:pilot.report.model_called,错误:pilot.report.outcome.error,错误代码:pilot.report.outcome.error_code,管理员参考模型回复:pilot.report.response,管理员参考结构结果:pilot.report.outcome.accepted,使用限制:pilot.report.usage_policy,仅服务端题干预览:pilot.report.outcome.student_preview,服务端完整作答安排:pilot.report.outcome.server_activity_plan,发布状态:pilot.report.outcome.release_status},null,2)}</pre><p>结构校验不验证教学内容正确性。模型活动与产出仅供管理员审查；学生预览与作答安排只使用服务端完整题干，不采用模型活动文案；这不等于资料或题目已通过教学审核，全部试评保持禁止发布。</p></details>}
+    </div>
+    <PilotContentReview configId={configId}/>
     {message&&<p role="status">{message}</p>}
     {!reports.length&&<p>尚无质量报告，JSON连通成功后仍需完成质量评价。</p>}
     {reports.map(report=><div className="listrow" key={report.id}>

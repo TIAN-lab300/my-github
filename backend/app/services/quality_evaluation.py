@@ -51,6 +51,7 @@ def cases():
 def evaluate_case(config,case,call_model):
     """Keep every provider attempt; repairs are model-generated, never patched by graders."""
     from fastapi import HTTPException
+    from app.services.quality_decision_frame import decision_frame
     model_case={key:value for key,value in case.items() if key!='expected_status'}
     attempts=[];feedback=None
     for attempt in range(3):
@@ -75,8 +76,10 @@ def evaluate_case(config,case,call_model):
         except Exception:
             attempts.append({'attempt':attempt+1,'error':'评价处理失败','error_code':'QUALITY_PROCESSING_ERROR','automated_pass':False})
             break
-    final=attempts[-1]
-    return {'case':case,**{k:v for k,v in final.items() if k!='attempt'},'attempts':attempts,
+    best=max(attempts,key=lambda entry:(bool(entry.get('automated_pass')),
+        sum(entry.get('checks',{}).values()),-entry['attempt']))
+    return {'case':case,'server_decision':decision_frame(case) if case.get('contract')==RUBRIC_VERSION else None,
+            **{k:v for k,v in best.items() if k!='attempt'},'selected_attempt':best['attempt'],'attempts':attempts,
             'repair_count':len(attempts)-1,'human_review':'pending'}
 
 

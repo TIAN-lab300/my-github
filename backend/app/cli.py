@@ -55,7 +55,8 @@ def backup(destination):
         counts={table:copied.execute('SELECT count(*) FROM "'+table.replace('"','""')+'"').fetchone()[0] for table in tables}
         revision=copied.execute('SELECT version_num FROM alembic_version').fetchone()[0]
         configs=copied.execute('SELECT id,model,status,secret_env FROM model_configs').fetchall()
-    metadata={'format_version':2,'created_at':now(),'app_version':'0.1.0','schema_revision':revision,
+    from app.runtime_version import runtime_info
+    metadata={'format_version':2,'created_at':now(),'app_version':runtime_info()['version'],'schema_revision':revision,
               'files':manifest,'database_sha256':hashlib.sha256((dest/'zhixing.db').read_bytes()).hexdigest(),
               'record_counts':counts,'config_references':[dict(zip(['id','model','status','secret_env'],row)) for row in configs]}
     (dest/'manifest.json').write_text(dump(metadata),encoding='utf-8')

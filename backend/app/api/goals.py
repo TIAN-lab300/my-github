@@ -1,9 +1,9 @@
 import json,re
 from datetime import date,datetime,timedelta
 from zoneinfo import ZoneInfo,ZoneInfoNotFoundError
-from fastapi import APIRouter,Depends,BackgroundTasks,Header
+from fastapi import APIRouter,Depends,BackgroundTasks,Header,Body
 from fastapi import HTTPException
-from pydantic import ValidationError
+from pydantic import BaseModel,ValidationError
 from app.core.db import *
 from app.core.security import *
 from app.schemas import GoalInput,BudgetInput,Checkin,Submission
@@ -25,6 +25,12 @@ def curriculum(user=Depends(current_user)):
         bank,_=question_bank(db,'diagnostic')
         covered={q['skill'] for q in bank}
         return {'version':version,'skills':[{'id':node['id'],'name':node['name'],'minutes':node['minutes'],'prerequisites':node['prerequisites'],'diagnostic_available':node['id'] in covered} for node in graph]}
+
+@router.get('/curriculum/skills/search')
+def search_catalog_skills(q:str='',user=Depends(current_user)):
+    from app.services.skill_search import search
+    with transaction() as db:
+        return {'skills':search(db,q)}
 
 @router.post('/goals/interpret')
 def interpret(body:dict,user=Depends(current_user)):
@@ -54,37 +60,9 @@ def diagnosis_history(id:str,user=Depends(current_user)):
         return rows(db,'SELECT id,attempt_id,created_at FROM diagnoses WHERE goal_id=:g ORDER BY created_at DESC',g=id)
 
 @router.post('/goals/{id}/diagnoses/retest',status_code=201)
-def retest(id:str,user=Depends(current_user)):
-    with transaction() as db:
-        g=goal_access(db,user,id)
-        if g['status']=='archived': fail(409,'目标已归档')
-        history=rows(db,'SELECT * FROM diagnoses WHERE goal_id=:g AND goal_version=:v ORDER BY created_at',g=id,v=g['version'])
-        if not history or not history[0]['attempt_id']: fail(409,'请先完成首次诊断')
-        if len(history)>1:
-            if not history[-1]['attempt_id']: return {'id':history[-1]['id']}
-            fail(409,'等价题库已用尽；不能重复公开试卷刷掌握度','RETEST_BANK_EXHAUSTED')
-        graph_id=history[0]['bank_version']
-        from app.services.course_planning import binding,bank as course_bank,closure
-        cb=binding(db,id)
-        graph,_=graph_snapshot(db,id);required=closure(graph,json.loads(g['skills']))
-        if cb:
-            from app.services.curriculum_structure import extend_graph
-            graph=extend_graph(db,cb['course_id'],json.loads(cb['mappings']),graph)
-            required=closure(graph,json.loads(g['skills']))
-        bank,bank_version=(course_bank(db,cb,'retest',required),'course:'+cb['course_id']) if cb else question_bank(db,'retest',graph_id if graph_id not in ('diagnostic-v1','curated-v1') else None)
-        questions=bank if cb else question_snapshot(bank,bank_version)
-        questions=[q for q in questions if q['skill'] in required]
-        from app.services.engineering_goals import context as project_context
-        if cb or project_context(db,id):
-            from app.services.assessment_sessions import recover_history,question_keys
-            recover_history(db,user['id'])
-            seen={r['identity'] for r in rows(db,'SELECT identity FROM question_exposures WHERE student_id=:u',u=user['id'])}
-            questions=[q for q in questions if not any(k in seen for k in question_keys(q))]
-        if required-{q['skill'] for q in questions}:fail(409,'重测未覆盖目标及全部先修，请补齐未曝光的新题','RETEST_BANK_EXHAUSTED')
-        if not questions: fail(409,'该目标缺少等价题库','RETEST_BANK_EXHAUSTED')
-        did=uid();insert(db,'diagnoses',id=did,goal_id=id,student_id=user['id'],questions=dump(questions),goal_version=g['version'],bank_version=bank_version,created_at=now())
-        audit(db,user['id'],'diagnostic_retest_created',did)
-        return {'id':did}
+def retest(id:str,body:dict=Body(default={}),user=Depends(current_user)):
+    from app.services.goal_retest import create
+    return create(id,user,body.get('cloud_consent') is True)
 
 @router.get('/learners/me/budget')
 def budget(user=Depends(current_user)):
@@ -118,6 +96,14 @@ def listing(user=Depends(current_user)):
             g['goal_type']=json.loads(parsed['analysis']).get('goal_type') if parsed else 'project' if g['is_engineering'] else 'knowledge'
             g['scope_warning']=planning_scope_warning(db,g['id']) if g['is_engineering'] else None
             g['target_skill_ids']=json.loads(g.pop('skills'))
+            saved_graph=one(db,'SELECT nodes FROM graph_versions WHERE id=:i',i=catalog_context['graph_version']) if catalog_context else None
+            nodes=json.loads(saved_graph['nodes']) if saved_graph else graph_snapshot(db)[0]
+            names={node['id']:node['name'] for node in nodes}
+            catalog_names={row['id']:row for row in rows(db,'SELECT s.id,s.name,c.name AS course_name FROM curriculum_catalog_skills s JOIN curriculum_catalog_courses c ON c.id=s.course_id')}
+            g['target_skills']=[]
+            for skill_id in g['target_skill_ids']:
+                item=catalog_names.get(skill_id.removeprefix('catalog:'),{})
+                g['target_skills'].append({'name':names.get(skill_id) or item.get('name') or '知识点名称待同步','course_name':item.get('course_name')})
             diagnostic=one(db,'SELECT * FROM diagnoses WHERE goal_id=:g AND goal_version=:v AND attempt_id IS NOT NULL ORDER BY created_at DESC LIMIT 1',g=g['id'],v=g['version'])
             g['requires_diagnosis']=not bool(diagnostic)
             g['diagnoses']=rows(db,'SELECT id,attempt_id FROM diagnoses WHERE goal_id=:id ORDER BY created_at DESC',id=g['id'])
@@ -262,6 +248,8 @@ def diagnose(id:str,user=Depends(current_user)):
         managed = []
         for version in published:
             content = json.loads(version['content'])
+            if content.get('kind') == 'subjective':
+                continue
             if content['purpose']=='diagnostic' and content['skill'] in {node['id'] for node in graph}:
                 managed.append({**content, 'id':version['id'], 'question_id':version['question_id'], 'version':version['version'], 'managed_bank_version':True})
         if managed:
@@ -288,12 +276,14 @@ def diagnose(id:str,user=Depends(current_user)):
         if existing:
             return {'id':existing['id'],'questions':public_questions(json.loads(existing['questions'])),'attempt_id':existing['attempt_id']}
         if not questions:
-            fail(409,'暂未生成诊断题：'+'；'.join(node['name']+'（'+coverage_report.get(node['id'],'缺少有效依据')+'）' for node in missing_nodes)+'。这些内容仍可排期。','DIAGNOSTIC_COVERAGE_GAP')
+            fail(409,'暂未生成诊断题：'+'；'.join(node['name']+'（'+coverage_report.get(node['id'],'缺少有效依据')+'）' for node in missing_nodes)+'。请联系教师补充对应知识点的资料与诊断题；若提示搜索未配置或模型不可用，请联系管理员检查配置。处理后重新点击“开始／继续本目标诊断”。首次学习路径须先提交诊断，当前尚不能生成。','DIAGNOSTIC_COVERAGE_GAP')
         if missing_nodes and generated:
             from app.services.content_gap_filler import persist_generated
             persist_generated(db,user['id'],id,generated)
         # Internal evidence is persisted in resources/citations, never duplicated in the student paper.
         questions=[{k:v for k,v in q.items() if k!='_evidence'} for q in questions]
+        from app.services.option_order import diagnostic_snapshot
+        questions=[diagnostic_snapshot(q) for q in questions]
         did=uid();insert(db,'diagnoses',id=did,goal_id=id,student_id=user['id'],questions=dump(questions),goal_version=g['version'],bank_version=bank_version,created_at=now())
         gaps=[{'name':node['name'],'reason':coverage_report[node['id']]} for node in missing_nodes if node['id'] in coverage_report]
         return {'id':did,'questions':public_questions(questions),'attempt_id':None,'coverage_gaps':gaps}
@@ -316,6 +306,7 @@ def diagnostic(id:str,user=Depends(current_user)):
         d['questions']=public_questions(json.loads(d['questions']))
         d['draft_answers']=json.loads(d['draft_answers'])
         d['result']=one(db,'SELECT * FROM attempts WHERE id=:id',id=d['attempt_id']) if d['attempt_id'] else None
+        d['evidence_corrections']=rows(db,'SELECT o.sequence,x.reason FROM observation_exclusions x JOIN observations o ON o.id=x.observation_id WHERE o.attempt_id=:a',a=d['attempt_id']) if d['attempt_id'] else []
         mapped={q['skill'] for q in d['questions']}
         from app.services.course_planning import closure
         goal=goal_access(db,user,d['goal_id'])
@@ -341,8 +332,11 @@ def diagnostic_draft(id:str,body:dict,user=Depends(current_user)):
         run(db,'UPDATE diagnoses SET draft_answers=:a WHERE id=:id',a=dump(body),id=id)
     return {'ok':True}
 
+class DiagnosticSubmission(BaseModel):
+    answers:dict[str,str]
+
 @router.post('/diagnoses/{id}/submit')
-def diagnostic_submit(id:str,body:Submission,user=Depends(current_user)):
+def diagnostic_submit(id:str,body:DiagnosticSubmission,user=Depends(current_user)):
     with transaction() as db:
         d=one(db,'SELECT * FROM diagnoses WHERE id=:id AND student_id=:u',id=id,u=user['id'])
         if not d: fail(404,'诊断不存在')
@@ -353,7 +347,10 @@ def diagnostic_submit(id:str,body:Submission,user=Depends(current_user)):
         from app.services.course_planning import binding,validate_versions
         binding(db,g['id']);validate_versions(db,questions)
         validate_answers(questions,body.answers)
-        aid=uid();insert(db,'attempts',id=aid,student_id=user['id'],goal_id=g['id'],class_id=g['class_id'],answers=dump(body.answers),feedback='[]',status='scored',minutes=body.minutes,created_at=now())
+        from datetime import datetime,timezone
+        elapsed=(datetime.now(timezone.utc)-datetime.fromisoformat(d['created_at'])).total_seconds()
+        measured_minutes=min(1440,max(1,int((max(0,elapsed)+59)//60)))
+        aid=uid();insert(db,'attempts',id=aid,student_id=user['id'],goal_id=g['id'],class_id=g['class_id'],answers=dump(body.answers),feedback='[]',status='scored',minutes=measured_minutes,created_at=now())
         f,s=observations(db,aid,questions,body.answers,user['id'],g['class_id'])
         run(db,'UPDATE attempts SET feedback=:f,score=:s WHERE id=:id',f=dump(f),s=s,id=aid)
         run(db,'UPDATE diagnoses SET attempt_id=:a WHERE id=:id',a=aid,id=id)
@@ -368,7 +365,8 @@ def assessment_item(db,user,path_id,item_id):
     item=next((t for t in json.loads(p['tasks'])+json.loads(p['validation']).get('remediations',[]) if t['id']==item_id),None)
     if not item: fail(404,'任务不存在')
     m=mastery(db,user['id'])
-    if json.loads(p['validation']).get('method')!='time-planning-v1' and any(m.get(s,{}).get('probability',.2)<.75 for s in item['prerequisites']): fail(409,'先修尚未达标')
+    from app.services.prerequisite_status import require
+    require(item.get('prerequisites',[]),m)
     return p,item
 
 
@@ -378,6 +376,73 @@ def supplement_goal(id:str,body:dict,user=Depends(current_user)):
     if body.get('cloud_consent') is not True:fail(422,'请允许模型分析目标并生成补充草稿')
     from app.services.goal_supplement import generate
     return generate(id,user)
+
+@router.get('/goals/interpretations/{id}/supplement')
+def supplement_status(id:str,user=Depends(current_user)):
+    role(user,'student')
+    from app.services.goal_supplement import student_status
+    return student_status(id,user)
+
+@router.get('/admin/goal-supplement-units')
+def supplement_review_queue(user=Depends(current_user)):
+    role(user,'admin')
+    from app.services.goal_supplement import review_queue
+    return review_queue(user)
+
+@router.post('/admin/goal-supplement-units/{id}/review')
+def review_supplement_unit(id:str,body:dict,user=Depends(current_user)):
+    role(user,'admin')
+    if type(body.get('approved')) is not bool:fail(422,'请选择批准或拒绝')
+    from app.services.goal_supplement import review
+    return review(id,user,body['approved'],body.get('comment'),body.get('expected_payload'))
+
+@router.post('/admin/goal-supplement-units/{id}/publish')
+def publish_supplement_unit(id:str,body:dict,user=Depends(current_user)):
+    role(user,'admin')
+    from app.services.goal_supplement import publish
+    return publish(id,user,body)
+
+@router.get('/admin/goal-supplement-units/{id}/mapping-suggestion')
+def supplement_mapping_suggestion(id:str,user=Depends(current_user)):
+    role(user,'admin')
+    from app.services.goal_supplement import mapping_suggestion
+    return mapping_suggestion(id)
+
+@router.post('/admin/goal-supplement-units/{id}/package')
+def prepare_supplement_package(id:str,user=Depends(current_user)):
+    role(user,'admin')
+    from app.services.supplement_package import prepare
+    return prepare(id,user)
+
+@router.patch('/admin/goal-supplement-units/{id}/package')
+def update_supplement_package(id:str,body:dict,user=Depends(current_user)):
+    role(user,'admin')
+    from app.services.supplement_package import update
+    return update(id,user,body)
+
+@router.post('/admin/goal-supplement-units/{id}/package/recommend')
+def recommend_supplement_mapping(id:str,user=Depends(current_user)):
+    role(user,'admin')
+    from app.services.supplement_package import recommend
+    return recommend(id,user)
+
+@router.post('/admin/goal-supplement-units/{id}/package/prerequisites/{index}/generate')
+def generate_package_prerequisite(id:str,index:int,user=Depends(current_user)):
+    role(user,'admin')
+    from app.services.supplement_package import generate
+    return generate(id,index,user)
+
+@router.patch('/admin/goal-supplement-units/{id}/package/prerequisites/{index}')
+def edit_package_prerequisite(id:str,index:int,body:dict,user=Depends(current_user)):
+    role(user,'admin')
+    from app.services.supplement_package import edit_child
+    return edit_child(id,index,user,body)
+
+@router.post('/admin/goal-supplement-units/{id}/package/publish')
+def publish_supplement_package(id:str,body:dict,user=Depends(current_user)):
+    role(user,'admin')
+    from app.services.supplement_package import publish
+    return publish(id,user,body)
 
 
 @router.post('/goals/{id}/planning-runs',status_code=202)
@@ -397,15 +462,29 @@ def queue_run(id,kind,background,key,user,engine='local'):
         if g['status']=='archived': fail(409,'目标已归档')
         existing=one(db,'SELECT * FROM agent_runs WHERE actor_id=:u AND kind=:k AND idem_key=:i',u=user['id'],k=kind,i=key)
         if existing:
+            if existing['execution_mode']!=engine:fail(409,'幂等键已用于其他执行模式')
             if existing['goal_id']!=id: fail(409,'幂等键已用于其他目标')
             return {'run_id':existing['id'],'status':existing['status']}
         active=one(db,"SELECT id FROM paths WHERE goal_id=:g AND status='active'",g=id)
         if bool(active)!=(kind=='replan'):fail(409,'请为当前目标选择首次规划或重规划')
+        if kind=='initial' and not one(db,'SELECT id FROM diagnoses WHERE goal_id=:g AND goal_version=:v AND attempt_id IS NOT NULL LIMIT 1',g=id,v=g['version']):
+            fail(409,'请先完成并提交当前目标的首次诊断，再生成学习路径','DIAGNOSIS_REQUIRED')
         if one(db,"SELECT id FROM agent_runs WHERE goal_id=:g AND status IN ('queued','running')",g=id):
             fail(409,'已有规划运行，请等待完成')
-        rid=uid();insert(db,'agent_runs',execution_mode=engine,id=rid,actor_id=user['id'],goal_id=id,kind=kind,status='queued',idem_key=key,created_at=now())
+        config=one(db,"SELECT * FROM model_configs WHERE status='active' LIMIT 1") if engine=='cloud' else None
+        if engine=='cloud' and not config:fail(409,'请先由管理员评估并激活模型配置')
+        from app.services.planning_run_sequence import next_run_number
+        rid=uid();insert(db,'agent_runs',execution_mode=engine,model_config_id=config['id'] if config else None,id=rid,actor_id=user['id'],goal_id=id,kind=kind,status='queued',idem_key=key,created_at=now(),sequence_number=next_run_number(db,id))
     background.add_task(execute,rid)
     return {'run_id':rid,'status':'queued'}
+
+@router.get('/runs/{id}')
+def planning_run(id:str,user=Depends(current_user)):
+    with transaction() as db:
+        record=one(db,"SELECT id,goal_id,kind,status,result_id,error,created_at,finished_at,execution_mode,sequence_number, (SELECT CAST(json_extract(p.validation,'$.cloud_called') AS INTEGER) FROM paths p WHERE p.id=agent_runs.result_id) AS model_applied, (SELECT json_extract(p.validation,'$.model_fallback_reason') FROM paths p WHERE p.id=agent_runs.result_id) AS model_fallback_reason FROM agent_runs WHERE id=:i AND actor_id=:u",i=id,u=user['id'])
+        if not record:fail(404,'规划运行记录不存在')
+        goal_access(db,user,record['goal_id'])
+        return record
 
 @router.get('/paths/{id}')
 def path(id:str,user=Depends(current_user)):
@@ -414,10 +493,11 @@ def path(id:str,user=Depends(current_user)):
         if not p: fail(404,'路径不存在')
         goal_access(db,user,p['goal_id'])
         for k in ('tasks','sources','validation'): p[k]=json.loads(p[k])
+        presentation=path_presentation(db,p,user)
         from app.services.planning import source_changed
         if any(source_changed(db,user,source) for source in p['sources']):
-            return {'id':id,'status':p['status'],'source_refresh_required':True,'tasks':[],
-                    'remediations':[],'sources':[],'validation':{}}
+            return {'id':id,'status':p['status'],'created_at':p['created_at'],'source_refresh_required':True,'tasks':[],
+                    'remediations':[],'sources':[],'validation':{},**presentation}
         mastered=mastery(db,user['id'])
         p['remediations']=p['validation'].get('remediations',[])
         results=rows(db,"""SELECT linked.item_id,a.score,a.created_at FROM (
@@ -440,9 +520,12 @@ def path(id:str,user=Depends(current_user)):
             item['first_assessment_score']=first_scores.get(item['id'])
             item['latest_assessment_score']=latest.get('score')
             item['latest_assessment_at']=latest.get('created_at')
-            item['locked']=p['validation'].get('method')!='time-planning-v1' and any(mastered.get(s,{}).get('probability',.2)<.75 for s in item.get('prerequisites',[]))
+            from app.services.prerequisite_status import status as prerequisite_status
+            item['prerequisite_status']=prerequisite_status(item.get('prerequisites',[]),mastered)
+            item['locked']=item['prerequisite_status']['locked']
             item['checkin']=one(db,'SELECT * FROM checkins WHERE path_id=:p AND item_id=:i',p=id,i=item['id'])
         p['requires_refresh']=p['fingerprint']!=fingerprint(db,user['id'],p['goal_id'])
+        p.update(presentation)
         from app.services.planning import source_changed
         p['source_refresh_required']=any(source_changed(db,user,source) for source in p['sources'])
         warnings=[]
@@ -450,6 +533,36 @@ def path(id:str,user=Depends(current_user)):
             warnings.extend(json.loads(rejected['validation']).get('triggers',[]))
         p['replan_warnings']=list(dict.fromkeys(warnings))
         return p
+
+
+def path_presentation(db,p,user,active_id=None):
+    """Use the generating run's immutable number and expose known acceptance blockers."""
+    from app.services.planning import source_changed
+    origin=one(db,'SELECT sequence_number,kind,execution_mode FROM agent_runs WHERE result_id=:p',p=p['id'])
+    if active_id is None:
+        active=one(db,"SELECT id FROM paths WHERE goal_id=:g AND status='active'",g=p['goal_id'])
+        active_id=active['id'] if active else None
+    metadata=p['validation'] if isinstance(p['validation'],dict) else json.loads(p['validation'])
+    sources=p['sources'] if isinstance(p['sources'],list) else json.loads(p['sources'])
+    reason=None;historical=False
+    if p['status']=='pending_acceptance':
+        historical=metadata.get('previous')!=active_id
+        goal=one(db,'SELECT status,version FROM goals WHERE id=:g',g=p['goal_id'])
+        if historical:reason='当前学习路径已变化，请重新生成候选路径'
+        elif goal['status']=='archived':reason='目标已归档，不能保存候选路径'
+        elif p['content_status']!='verified':reason='候选路径尚未通过内容校验'
+        elif metadata.get('mode')=='initial' and not one(db,'SELECT id FROM diagnoses WHERE goal_id=:g AND goal_version=:v AND attempt_id IS NOT NULL LIMIT 1',g=p['goal_id'],v=goal['version']):reason='请先完成并提交当前目标的首次诊断'
+        elif not metadata.get('execution',json.loads(p['tasks']) if isinstance(p['tasks'],str) else p['tasks']):reason='这份候选路径没有待学任务，请重新生成'
+        elif p['fingerprint']!=fingerprint(db,user['id'],p['goal_id']):reason='规划输入已变化，请重新生成候选路径'
+        elif any(source_changed(db,user,source) for source in sources):reason='资料权限或版本已变化，请重新生成候选路径'
+    return {'sequence_number':origin['sequence_number'] if origin else None,
+            'planning_kind':origin['kind'] if origin else None,
+            'execution_mode':origin['execution_mode'] if origin else None,
+            'model_applied':bool(metadata.get('cloud_called')),
+            'model_fallback_reason':metadata.get('model_fallback_reason'),
+            'historical_candidate':historical,
+            'can_accept':p['status']=='pending_acceptance' and reason is None,
+            'accept_block_reason':reason}
 
 @router.post('/paths/{id}/accept')
 def accept(id:str,user=Depends(current_user)):
@@ -461,6 +574,9 @@ def accept(id:str,user=Depends(current_user)):
         recent=rows(db,"SELECT id FROM paths WHERE goal_id=:g AND status='pending_acceptance' ORDER BY created_at DESC,rowid DESC LIMIT 5",g=p['goal_id'])
         if id not in {candidate['id'] for candidate in recent}:fail(409,'候选已超出最近五份，请重新生成')
         g=goal_access(db,user,p['goal_id'])
+        metadata=json.loads(p['validation'])
+        if metadata.get('mode')=='initial' and not one(db,'SELECT id FROM diagnoses WHERE goal_id=:g AND goal_version=:v AND attempt_id IS NOT NULL LIMIT 1',g=g['id'],v=g['version']):
+            fail(409,'请先完成并提交当前目标的首次诊断，再保存学习路径','DIAGNOSIS_REQUIRED')
         if g['status']=='archived' or fingerprint(db,user['id'],g['id'])!=p['fingerprint']: fail(409,'预览已过期，请重新生成','STALE_PREVIEW')
         if g['class_id'] and class_access(db,user,g['class_id'])['status']!='active':fail(409,'关联班级已归档')
         from app.core.security import resource_access
@@ -470,7 +586,6 @@ def accept(id:str,user=Depends(current_user)):
             private_owner=r['scope']=='private' and r['owner_id']==user['id']
             if (r['status']!='published' and not private_owner) or r['current_version']!=source['version_id']: fail(409,'来源已变化，请重新生成')
         items=json.loads(p['tasks']);minutes=sum(t['minutes'] for t in items)
-        metadata=json.loads(p['validation'])
         if not metadata.get('execution',items):
             fail(409,'这份历史预览没有待学任务，请重新评估目标','NO_PENDING_LEARNING_TASKS')
         if metadata.get('cloud_called') and metadata.get('method')!='time-planning-v1':
@@ -537,7 +652,8 @@ def checkin(body:Checkin,user=Depends(current_user)):
         item=next((t for t in json.loads(p['tasks'])+json.loads(p['validation']).get('remediations',[]) if t['id']==body.item_id),None)
         if not item: fail(404,'路径任务不存在')
         m=mastery(db,user['id'])
-        if json.loads(p['validation']).get('method')!='time-planning-v1' and any(m.get(s,{}).get('probability',.2)<.75 for s in item['prerequisites']): fail(409,'先修知识尚未达标')
+        from app.services.prerequisite_status import require
+        require(item.get('prerequisites',[]),m)
         if old:
             id=old['id']
             run(db,'UPDATE checkins SET proportion=:p,minutes=:m,difficulty=:d,note=:n WHERE id=:id',p=body.proportion,m=body.minutes,d=body.difficulty,n=body.note,id=id)
@@ -586,13 +702,16 @@ def learning_plans(id:str,user=Depends(current_user)):
         ctx=context(db,id)
         from app.services.engineering_goals import time_variance,planning_scope_warning
         active=one(db,"SELECT * FROM paths WHERE goal_id=:g AND status='active'",g=id)
+        paths=rows(db,"SELECT * FROM paths WHERE goal_id=:g AND student_id=:u AND status='active' ORDER BY created_at DESC,rowid DESC LIMIT 1",g=id,u=user['id']) + rows(db,"SELECT * FROM paths WHERE goal_id=:g AND student_id=:u AND status='pending_acceptance' ORDER BY created_at DESC,rowid DESC LIMIT 5",g=id,u=user['id'])
+        path_summaries=[{**{key:p[key] for key in ('id','status','reason','created_at')},
+                         **path_presentation(db,p,user,active['id'] if active else None)} for p in paths]
         return {
             'scope_warning':planning_scope_warning(db,id),
             'time_variance':time_variance(db,user['id'],active) if active else None,
             'diagnosed':bool(one(db,"SELECT id FROM diagnoses WHERE goal_id=:g AND goal_version=:v AND attempt_id IS NOT NULL",g=id,v=goal['version'])),
             'auto':{'enabled':bool(ctx['auto_enabled']),'engine':ctx['auto_mode'],'error':ctx['auto_error']} if ctx else None,
-            'runs':rows(db,"SELECT id,kind,status,result_id,error,created_at,execution_mode,                   CASE WHEN status='failed' AND execution_mode='cloud' AND json_extract(checkpoint,'$.last_agent')='PathBuildingAgent'                     AND (SELECT json_extract(s.output_summary,'$.code') FROM agent_steps s WHERE s.run_id=agent_runs.id                          ORDER BY s.rowid DESC LIMIT 1) IN ('MODEL_TIMEOUT','MODEL_NETWORK_ERROR') THEN 1 ELSE 0 END AS can_retry_review FROM agent_runs WHERE goal_id=:g AND actor_id=:u ORDER BY created_at DESC,rowid DESC LIMIT 10",g=id,u=user['id']),
-            'paths':rows(db,"SELECT id,status,reason,created_at FROM paths WHERE goal_id=:g AND student_id=:u AND status='active' ORDER BY created_at DESC,rowid DESC LIMIT 1",g=id,u=user['id']) + rows(db,"SELECT id,status,reason,created_at FROM paths WHERE goal_id=:g AND student_id=:u AND status='pending_acceptance' ORDER BY created_at DESC,rowid DESC LIMIT 5",g=id,u=user['id'])
+            'runs':rows(db,"SELECT id,kind,status,result_id,error,created_at,execution_mode,sequence_number, (SELECT CAST(json_extract(p.validation,'$.cloud_called') AS INTEGER) FROM paths p WHERE p.id=agent_runs.result_id) AS model_applied, (SELECT json_extract(p.validation,'$.model_fallback_reason') FROM paths p WHERE p.id=agent_runs.result_id) AS model_fallback_reason, CASE WHEN status='failed' AND execution_mode='cloud' AND json_extract(checkpoint,'$.last_agent')='PathBuildingAgent' AND (SELECT json_extract(s.output_summary,'$.code') FROM agent_steps s WHERE s.run_id=agent_runs.id ORDER BY s.rowid DESC LIMIT 1) IN ('MODEL_TIMEOUT','MODEL_NETWORK_ERROR') THEN 1 ELSE 0 END AS can_retry_review FROM agent_runs WHERE goal_id=:g AND actor_id=:u ORDER BY created_at DESC,rowid DESC LIMIT 10",g=id,u=user['id']),
+            'paths':path_summaries
         }
 
 

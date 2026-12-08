@@ -42,7 +42,6 @@ playwright-report/
 
 # Local backend archive; publish source files instead
 /backend.rar
-/密钥.txt
 
 # Local teammate handoff archives and alternate runtime database
 /知行_2026-11-15/
@@ -59,12 +58,8 @@ playwright-report/
 /docs/evidence/implementation/remaining-browser/
 
 # Local test suites and browser verification scripts
-/backend/tests/
 /scripts/verify_*.mjs
 /scripts/verify_*.py
-/frontend/*.mjs
-/frontend/*.cjs
-/render_task_flow.py
 
 # Local browser fixture configuration and one-off database import reports
 /stage3-browser-config.json
@@ -72,3 +67,37 @@ playwright-report/
 /docs/evidence/implementation/curriculum-search-import.json
 /docs/evidence/implementation/engineering-goals-install.json
 /docs/evidence/implementation/original-bank-import.json
+
+# Local-only runtime state, browser fixtures and generated evidence
+/output/*
+/runtime-data/
+/frontend/*.mjs
+/frontend/*.cjs
+/stage3-browser-config.json
+*密钥*
+*.sqlite
+*.sqlite3
+*.db-journal
+!/output/ai-foundations-complete-teaching-drafts-20261208.json
+!/output/ai-search-complete-teaching-drafts-20261208.json
+!/output/ai-search-revision-plan-20261208.json
+!/output/c-complete-teaching-drafts-20261208.json
+!/output/cloud-foundations-complete-teaching-drafts-20261208.json
+!/output/cpp-complete-teaching-drafts-20261208.json
+!/output/crypto-foundations-complete-teaching-drafts-20261208.json
+!/output/data-structures-complete-teaching-drafts-20261208.json
+!/output/data-structures-revision-plan-20261208.json
+!/output/deep-foundations-complete-teaching-drafts-20261208.json
+!/output/deep-foundations-revision-plan-20261208.json
+!/output/digital-foundations-complete-teaching-drafts-20261208.json
+!/output/discrete-foundations-complete-teaching-drafts-20261208.json
+!/output/discrete-foundations-revision-plan-20261208.json
+!/output/distributed-foundations-complete-teaching-drafts-20261208.json
+!/output/distributed-foundations-revision-plan-20261208.json
+!/output/nlp-foundations-complete-teaching-drafts-20261208.json
+!/output/nlp-foundations-revision-plan-20261208.json
+!/output/rl-foundations-complete-teaching-drafts-20261208.json
+!/output/rl-foundations-revision-plan-20261208.json
+!/output/security-foundations-complete-teaching-drafts-20261208.json
+!/output/vision-classification-complete-teaching-drafts-20261208.json
+!/output/vision-classification-revision-plan-20261208.json

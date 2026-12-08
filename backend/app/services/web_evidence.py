@@ -27,7 +27,17 @@ def public_target(url):
 
 class PageText(HTMLParser):
     def __init__(self):
-        super().__init__();self.hidden=0;self.title=False;self.titles=[];self.parts=[];self.published_at=None
+        super().__init__();self.hidden=0;self.title=False;self.titles=[];self.parts=[];self.published_at=None;self.math=[]
+
+    @staticmethod
+    def render_math(node):
+        tag,children=node
+        values=[PageText.render_math(child) if isinstance(child,tuple) else child for child in children]
+        if tag=='msqrt':return '√('+''.join(values)+')'
+        if tag=='msup' and len(values)>=2:return values[0]+'^'+values[1]
+        if tag=='msub' and len(values)>=2:return values[0]+'_'+values[1]
+        if tag=='mfrac' and len(values)>=2:return '('+values[0]+')/('+values[1]+')'
+        return ''.join(values)
 
     def handle_starttag(self,tag,attrs):
         attributes=dict(attrs)
@@ -36,13 +46,26 @@ class PageText(HTMLParser):
             except ValueError:pass
         if tag in ('script','style','noscript','template'):self.hidden+=1
         if tag=='title':self.title=True
+        if self.hidden:return
+        if tag=='img' and (alt:=attributes.get('alt','').strip()):self.parts.append(alt)
+        if tag=='math':self.math=[('math',[])]
+        elif self.math:self.math.append((tag,[]))
 
     def handle_endtag(self,tag):
         if tag in ('script','style','noscript','template'):self.hidden=max(0,self.hidden-1)
         if tag=='title':self.title=False
+        if self.math and self.math[-1][0]==tag:
+            node=self.math.pop()
+            if self.math:self.math[-1][1].append(node)
+            else:
+                value=self.render_math(node).strip()
+                if value:self.parts.append(value)
 
     def handle_data(self,data):
         if not self.hidden and data.strip():
+            if self.math:
+                self.math[-1][1].append(data.strip())
+                return
             self.parts.append(data.strip())
             if self.title:self.titles.append(data.strip())
 

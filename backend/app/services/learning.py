@@ -2,6 +2,7 @@
 import json
 from datetime import datetime,timedelta,timezone,date
 from zoneinfo import ZoneInfo
+from fastapi import HTTPException
 from app.core.db import *
 from app.core.security import fail
 
@@ -12,7 +13,7 @@ def bkt(p,correct):
     return posterior+(1-posterior)*.2
 
 def mastery(db,student,class_id=None):
-    sql='SELECT o.*, l.skill_id AS canonical_skill FROM observations o LEFT JOIN project_evidence_links l ON l.observation_id=o.id WHERE o.student_id=:u'
+    sql='SELECT o.*, l.skill_id AS canonical_skill FROM observations o LEFT JOIN project_evidence_links l ON l.observation_id=o.id WHERE o.student_id=:u AND NOT EXISTS (SELECT 1 FROM observation_exclusions x WHERE x.observation_id=o.id)'
     args={'u':student}
     if class_id:
         sql+=' AND o.class_id=:c'; args['c']=class_id
@@ -39,6 +40,8 @@ def observations(db,attempt,questions,answers,student,class_id=None):
         expected=str(q['answer']).strip()
         if q.get('kind')=='multi':
             correct=set(value.split(','))==set(expected.split(','))
+        elif q.get('kind')=='fill':
+            correct=value.casefold()==expected.casefold()
         else: correct=value==expected
         scores.append(int(correct))
         from app.services.engineering_goals import add_evidence
@@ -85,7 +88,24 @@ def _allocate_early(db,student,minutes,due_date,exclude_goal=None,goal_limit=Non
         m=min(remaining,available); output.append({'date':ds,'minutes':m}); remaining-=m
         add(ds,m); goal_week[wk]=goal_week.get(wk,0)+m
         if remaining==0: break
-    if remaining: fail(409,f'全局预算不足，仍缺{remaining}分钟；请延长截止或调整预算','BUDGET_CONFLICT')
+    if remaining:
+        available_minutes=minutes-remaining
+        earliest=None
+        for offset in range((due-today).days+1,731):
+            day=today+timedelta(days=offset)
+            if day.weekday() not in days:continue
+            ds=day.isoformat();wk=day.strftime('%G-%V')
+            capacity=min(budget['daily_minutes']-daily.get(ds,0),budget['weekly_minutes']-weekly.get(wk,0))
+            if goal_limit:capacity=min(capacity,goal_limit-goal_week.get(wk,0))
+            if capacity<=0:continue
+            amount=min(remaining,capacity);remaining-=amount
+            add(ds,amount);goal_week[wk]=goal_week.get(wk,0)+amount
+            if remaining==0:earliest=ds;break
+        message=f'全局预算不足，仍缺{minutes-available_minutes}分钟；请延长截止或调整预算'
+        raise HTTPException(409,{'code':'BUDGET_CONFLICT','message':message,
+            'budget_conflict':{'required_minutes':minutes,'available_minutes':available_minutes,
+                               'shortfall_minutes':minutes-available_minutes,
+                               'due_date':due.isoformat(),'earliest_finish_date':earliest}})
     return output
 
 def allocate(db,student,minutes,due_date,exclude_goal=None,goal_limit=None,pace='early'):
@@ -161,7 +181,7 @@ QUESTIONS=[
  {'id':'q6','skill':'stack','prompt':'无限递归最可能导致什么？','options':['栈深度错误','自动结束','自动转循环'],'answer':'0','explanation':'递归深度受运行环境限制。'}]
 
 def public_questions(questions):
-    return [{k:v for k,v in q.items() if k not in ('answer','explanation')} for q in questions]
+    return [{k:v for k,v in q.items() if k not in ('answer','explanation','rubric_dimensions')} for q in questions]
 
 
 def fingerprint(db,student,goal_id):

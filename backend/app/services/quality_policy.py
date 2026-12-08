@@ -24,6 +24,22 @@ def config_fingerprint(config):
     return hashlib.sha256(json.dumps({k:config.get(k) for k in fields},sort_keys=True,ensure_ascii=False).encode()).hexdigest()
 
 
+def connection_evaluation(config, success, checked_at):
+    """A successful connection recheck must not silently revoke a valid override."""
+    evaluation={'json_ok':success,'search_verified':False,'checked_at':checked_at}
+    if success and config['status']=='active':
+        try:
+            previous=json.loads(config['evaluation'])
+            override=previous.get('quality_override',{})
+            if (override.get('enabled') is True and bool(override.get('reason','').strip())
+                    and bool(override.get('actor_id'))
+                    and override.get('config_fingerprint')==config_fingerprint(config)):
+                evaluation['quality_override']=override
+        except (ValueError,TypeError,AttributeError):
+            pass
+    return evaluation
+
+
 def activation_state(db,config):
     quality=quality_state(db,config['id']) if config else describe(None)
     override=False

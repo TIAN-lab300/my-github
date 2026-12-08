@@ -1,0 +1,163 @@
+{
+  "course_id": "public-C04",
+  "course_label": "离散数学",
+  "source_marker": "discrete-foundations-draft-20261208",
+  "units": [
+    {
+      "skill_id": "public-C04-K001",
+      "title": "命题逻辑",
+      "body": "命题逻辑研究可以判定真假的陈述及其连接方式。合取p∧q要求两者都真，析取p∨q在通常的相容析取定义下允许两者同时为真，否定¬p反转真假。自然语言中的“或”有时另含排他意图，因此形式化时应明确约定。\n\n材料蕴含p→q只在p真而q假时为假。它描述真假组合，不自动说明现实中的因果机制。与其等价的形式是¬p∨q，逆否命题¬q→¬p也与原式等价，但逆命题q→p一般不等价。\n\n真值表按全部真假组合核查公式，用于检验等价和反例。不要由一个使两个公式都为真的赋值就断言它们恒等价。本节采用经典二值逻辑，不混入模糊逻辑或三值逻辑的不同语义。",
+      "source_url": "https://ocw.mit.edu/courses/6-1200j-mathematics-for-computer-science-spring-2024/resources/61200-sp24-lecture01-2024feb06_mp4/",
+      "questions": [
+        {
+          "skill_id": "public-C04-K001",
+          "kind": "choice",
+          "phase": "diagnostic",
+          "prompt": "经典二值逻辑中，合取p∧q为真的条件是什么？",
+          "options": [
+            "p和q都真",
+            "p真q假",
+            "p假q真",
+            "p和q都假"
+          ],
+          "answer": 0,
+          "explanation": "合取要求两个分命题同时为真，其余三种赋值都使合取为假。"
+        },
+        {
+          "skill_id": "public-C04-K001",
+          "kind": "choice",
+          "phase": "practice",
+          "prompt": "材料蕴含p→q在p为真、q为假时，真值是什么？",
+          "options": [
+            "真",
+            "既真又假",
+            "由命题字母名称决定",
+            "假"
+          ],
+          "answer": 3,
+          "explanation": "材料蕴含唯一为假的组合是前件真、后件假。"
+        },
+        {
+          "skill_id": "public-C04-K001",
+          "kind": "choice",
+          "phase": "retest",
+          "prompt": "在经典命题逻辑中，p→q的逆否命题是哪项？",
+          "options": [
+            "¬p→¬q",
+            "p∧q",
+            "¬q→¬p",
+            "q→p"
+          ],
+          "answer": 2,
+          "explanation": "逆否命题交换前后件并分别否定，与原蕴含等价；单独交换得到逆命题，不是逆否命题。"
+        }
+      ]
+    },
+    {
+      "skill_id": "public-C04-K002",
+      "title": "谓词逻辑",
+      "body": "谓词包含变量，需结合论域、变量取值和解释来判断真假。全称量词∀表示论域中每个对象都满足条件，存在量词∃表示至少有一个对象满足条件，不能把“存在”自动理解为“恰好一个”。\n\n否定全称断言会得到存在反例：¬∀x P(x)等价于∃x ¬P(x)；否定存在断言则要求所有对象都不满足条件。量词顺序也很重要，∀x∃y R(x,y)允许y随x改变，而∃y∀x R(x,y)要求同一个y适用于全部x。\n\n翻译自然语言时应先写明论域，再标注变量约束与量词范围。例如在整数论域讨论“每个整数都大于零”时，一个非正整数就能构成反例。本文只使用非空论域和经典逻辑，不将未绑定的自由变量公式直接当作已确定真值的闭合断言。",
+      "source_url": "https://ocw.mit.edu/courses/6-1200j-mathematics-for-computer-science-spring-2024/resources/61200-sp24-lecture01-2024feb06_mp4/",
+      "questions": [
+        {
+          "skill_id": "public-C04-K002",
+          "kind": "choice",
+          "phase": "diagnostic",
+          "prompt": "在非空论域中，∃x P(x)的含义是什么？",
+          "options": [
+            "恰好一个对象满足P",
+            "每个对象都满足P",
+            "没有对象满足P",
+            "至少一个对象满足P"
+          ],
+          "answer": 3,
+          "explanation": "存在量词要求至少一个见证，不排除多个对象满足。"
+        },
+        {
+          "skill_id": "public-C04-K002",
+          "kind": "choice",
+          "phase": "practice",
+          "prompt": "论域为全部整数，待否定的全称命题为“每个整数x都满足x>0”。请从给定选项中选出一个反例。",
+          "options": [
+            "x=0",
+            "x=1",
+            "x=2",
+            "x=3"
+          ],
+          "answer": 0,
+          "explanation": "0属于整数论域，但0>0为假，所以x=0构成一个反例。1、2、3均满足x>0，不能作为反例。负整数也能构成反例，但没有列在本题选项中；否定全称命题只需一个反例，不要求枚举全部反例。"
+        },
+        {
+          "skill_id": "public-C04-K002",
+          "kind": "choice",
+          "phase": "retest",
+          "prompt": "经典谓词逻辑中，¬∀x P(x)等价于哪项？",
+          "options": [
+            "∀x P(x)",
+            "∃x ¬P(x)",
+            "∀x ¬P(x)",
+            "∃x P(x)"
+          ],
+          "answer": 1,
+          "explanation": "不是所有对象都满足P，表示至少有一个对象不满足P，而不是所有对象都不满足。"
+        }
+      ]
+    },
+    {
+      "skill_id": "public-C04-K003",
+      "title": "逻辑推理与证明",
+      "body": "证明用明确前提和有效推理建立结论。直接证明从已知条件逐步推出目标；反证法暂假结论不成立，再导出与前提或已知事实的矛盾；证明全称命题为假只需要一个满足论域条件的反例。不同目标适合不同证明策略。\n\n由p以及p→q推出q称为肯定前件，是有效规则；由q和p→q反推p则一般无效，因为q可能由其他情况成立。应区分“推理形式有效”和“某一次结论碰巧正确”，也应核查前提是否真实成立。\n\n例如要证明两个偶数之和仍为偶数，可设两数为2a和2b，其和为2(a+b)，其中a+b是整数。只列举2+4等于6不能替代对全部偶数的证明。本单元不把模型或程序输出直接当作数学证明。",
+      "source_url": "https://ocw.mit.edu/courses/6-1200j-mathematics-for-computer-science-spring-2024/resources/61200-sp24-lecture01-2024feb06_mp4/",
+      "questions": [
+        {
+          "skill_id": "public-C04-K003",
+          "kind": "choice",
+          "phase": "diagnostic",
+          "prompt": "已知p为真且p→q为真，可以有效推出哪项？",
+          "options": [
+            "p为假",
+            "p与q真值相反",
+            "q为真",
+            "q为假"
+          ],
+          "answer": 2,
+          "explanation": "肯定前件规则从p及p→q推出q。"
+        },
+        {
+          "skill_id": "public-C04-K003",
+          "kind": "choice",
+          "phase": "practice",
+          "prompt": "要否定“每个非零整数都是正数”，哪项做法足够？",
+          "options": [
+            "重复该断言多次",
+            "给出非零整数-1作为反例",
+            "只举出正整数1",
+            "只举出正整数2"
+          ],
+          "answer": 1,
+          "explanation": "-1属于非零整数却不是正数，一个合格反例足以否定全称命题。"
+        },
+        {
+          "skill_id": "public-C04-K003",
+          "kind": "choice",
+          "phase": "retest",
+          "prompt": "要证明任意两个偶数之和为偶数，哪项是对任意情形适用的论证？",
+          "options": [
+            "设两数为2a、2b，a、b为整数，和为2(a+b)，故为偶数",
+            "只计算2+4=6便宣布证明完成",
+            "只检查所有小于10的正偶数便覆盖全部整数",
+            "只说明某程序没有报错"
+          ],
+          "answer": 0,
+          "explanation": "2(a+b)且a+b为整数符合偶数定义，涵盖任意整数a、b；有限举例和程序无报错不构成此全称证明。"
+        }
+      ]
+    }
+  ],
+  "units_count": 3,
+  "questions_count": 9,
+  "human_review_complete": false,
+  "publish_allowed": false,
+  "coverage_scope": "本批仅覆盖首章：逻辑与证明；不代表整门课程内容已齐备。",
+  "source_scope": "正文题目为项目原创导学，链接为补充阅读，非来源翻译或学校大纲核准。"
+}

@@ -13,8 +13,10 @@ def _resource(db, actor_id, source):
     body=(source.get('excerpt') or '').strip()
     url=source['url']
     digest=_digest(body)
-    existing=one(db,'''SELECT c.resource_id,c.resource_version_id FROM external_content_candidates c
-        WHERE c.canonical_url=:u AND c.content_hash=:h AND c.resource_id IS NOT NULL''',u=url,h=digest)
+    existing=one(db,'''SELECT r.id AS resource_id,v.id AS resource_version_id
+        FROM resources r JOIN resource_versions v ON v.resource_id=r.id
+        WHERE v.storage_key=:u AND v.hash=:h AND r.owner_id=:actor AND r.scope='private'
+        ORDER BY v.created_at DESC LIMIT 1''',u=url,h=digest,actor=actor_id)
     if existing:
         return existing['resource_id'],existing['resource_version_id'],digest
     rid=uid();vid=uid()
@@ -33,22 +35,25 @@ def _resource(db, actor_id, source):
     return rid,vid,digest
 
 
-def persist_generated(db, actor_id, goal_id, generated, gap_kind='diagnostic_question'):
+def persist_generated(db, actor_id, goal_id, generated, gap_kind='diagnostic_question', course_id=None):
     """Persist evidence and questions without publishing unreviewed content."""
     stored=[]
     for question in generated:
         evidence=question.pop('_evidence',None)
         skill_id=question.get('skill') or question.get('skill_id')
         skill=one(db,'SELECT id,course_id FROM curriculum_catalog_skills WHERE id=:s',s=skill_id)
+        target_course=course_id or (skill['course_id'] if skill else None)
+        if course_id and not one(db,'SELECT 1 FROM curriculum_course_skills WHERE course_id=:c AND skill_id=:s',c=course_id,s=skill_id):
+            skill=None
         job_id=uid()
         insert(db,'content_gap_jobs',id=job_id,actor_id=actor_id,goal_id=goal_id,
-               course_id=skill['course_id'] if skill else None,skill_id=skill_id,
+               course_id=target_course,skill_id=skill_id,
                gap_kind=gap_kind,status='drafted' if evidence else 'blocked',
                detail=dump({'source':question.get('source'),'persisted_to_question_bank':bool(skill and evidence)}),created_at=now())
         if not evidence:
             continue
         rid,vid,content_hash=_resource(db,actor_id,evidence)
-        candidate=one(db,'SELECT id FROM external_content_candidates WHERE canonical_url=:u AND content_hash=:h',u=evidence['url'],h=content_hash)
+        candidate=one(db,'SELECT id FROM external_content_candidates WHERE job_id=:j AND canonical_url=:u AND content_hash=:h',j=job_id,u=evidence['url'],h=content_hash)
         if not candidate:
             insert(db,'external_content_candidates',id=uid(),job_id=job_id,canonical_url=evidence['url'],
                    title=evidence.get('title','')[:300],provider=evidence.get('provider','web_search'),
@@ -58,21 +63,23 @@ def persist_generated(db, actor_id, goal_id, generated, gap_kind='diagnostic_que
             stored.append({'skill_id':skill_id,'resource_id':rid,'question_version_id':None})
             continue
         if not one(db,'''SELECT id FROM learning_material_links
-            WHERE course_id=:c AND skill_id=:s AND resource_version_id=:v''',c=skill['course_id'],s=skill_id,v=vid):
-            insert(db,'learning_material_links',id=uid(),course_id=skill['course_id'],skill_id=skill_id,
+            WHERE course_id=:c AND skill_id=:s AND resource_version_id=:v''',c=target_course,s=skill_id,v=vid):
+            insert(db,'learning_material_links',id=uid(),course_id=target_course,skill_id=skill_id,
                    resource_id=rid,resource_version_id=vid,locator='联网补充正文摘录；待审核发布')
         prompt=question['prompt'].strip()
         duplicate=one(db,'''SELECT v.id FROM learning_question_versions v
-            WHERE v.course_id=:c AND v.skill_id=:s AND v.phase=:p AND v.prompt=:q''',
-            c=skill['course_id'],s=skill_id,p=gap_kind.replace('_question',''),q=prompt)
+            JOIN learning_questions q ON q.id=v.question_id
+            WHERE v.course_id=:c AND v.skill_id=:s AND v.phase=:p AND v.prompt=:prompt
+              AND q.owner_id=:actor''',
+            c=target_course,s=skill_id,p=gap_kind.replace('_question',''),prompt=prompt,actor=actor_id)
         if duplicate:
             stored.append({'skill_id':skill_id,'resource_id':rid,'question_version_id':duplicate['id']})
             continue
         qid=uid();qvid=uid();phase=gap_kind.replace('_question','')
-        insert(db,'learning_questions',id=qid,course_id=skill['course_id'],owner_id=actor_id,created_at=now())
+        insert(db,'learning_questions',id=qid,course_id=target_course,owner_id=actor_id,created_at=now())
         source=dump({'kind':'public_reference','title':evidence.get('title'),
                      'url':evidence['url'],'review':'pending'})
-        insert(db,'learning_question_versions',id=qvid,question_id=qid,course_id=skill['course_id'],
+        insert(db,'learning_question_versions',id=qvid,question_id=qid,course_id=target_course,
                skill_id=skill_id,version=1,phase=phase,kind='choice',prompt=prompt,
                options=dump(question['options']),answer=int(question['answer']),
                explanation=question['explanation'].strip(),source=source,status='draft',

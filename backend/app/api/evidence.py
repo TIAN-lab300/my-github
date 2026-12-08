@@ -154,7 +154,7 @@ def import_link(id:str,body:dict,user=Depends(current_user)):
         with transaction() as db:
             current=resource_access(db,user,id,True)
             if current['version']!=resource['version']:fail(409,'抓取期间资料已变化，请重新审核')
-            insert(db,'resource_versions',id=version_id,resource_id=id,filename='imported-webpage.txt',storage_key=storage,mime='text/plain',bytes=len(data),hash=hashlib.sha256(data).hexdigest(),body=page['body'],parse_status='ready',index_status='indexed',error=None,extraction_json=dump({'url':page['url'],'domain':page['domain'],'retrieved_at':now(),'published_at':page.get('published_at'),'reviewed_by':user['id']}),review_status='approved',created_at=now())
+            insert(db,'resource_versions',id=version_id,resource_id=id,filename='imported-webpage.txt',storage_key=storage,mime='text/plain',bytes=len(data),hash=hashlib.sha256(data).hexdigest(),body=page['body'],parse_status='ready',index_status='indexed',error=None,extraction_json=dump({'url':page['url'],'domain':page['domain'],'retrieved_at':now(),'published_at':page.get('published_at'),'imported_by':user['id']}),review_status='pending',created_at=now())
             run(db,'INSERT INTO chunks VALUES(:r,:v,:b)',r=id,v=version_id,b=tokenize(page['body']))
             run(db,"UPDATE resources SET kind='text',current_version=:v,status='draft',version=version+1 WHERE id=:r",v=version_id,r=id)
             from app.core.db import audit

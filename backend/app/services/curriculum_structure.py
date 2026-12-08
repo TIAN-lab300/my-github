@@ -31,13 +31,19 @@ def validate(payload):
         for ch in c['chapters']:
             if ch['id'] in chapters or ch['position'] in positions:raise ValueError('Duplicate chapters or positions')
             chapters[ch['id']]=c['id'];positions.add(ch['position'])
+            if len(set(ch['skill_ids']))!=len(ch['skill_ids']):raise ValueError('Duplicate knowledge point in one chapter')
             for s in ch['skill_ids']:
-                if s in skills:raise ValueError('A knowledge point belongs to more than one chapter')
-                skills[s]=c['id']
+                skills.setdefault(s,set()).add(c['id'])
     for key,nodes in [('course_edges',course_ids),('skill_edges',skills),('chapter_edges',chapters)]:
-        topological_order(nodes,payload[key])
+        endpoints=set(nodes);pairs=set()
+        for edge in payload[key]:
+            pair=(edge['before_id'],edge['after_id'])
+            if pair[0] not in endpoints or pair[1] not in endpoints or pair[0]==pair[1] or pair in pairs:raise ValueError('Invalid or duplicate prerequisite edge')
+            pairs.add(pair)
+        topological_order(nodes,[edge for edge in payload[key] if edge['kind']=='required'])
         if any(e['kind'] not in ('required','recommended') or not e['reason'].strip() for e in payload[key]):raise ValueError('Missing prerequisite rationale')
-        if key!='course_edges' and any(nodes[e['before_id']]!=nodes[e['after_id']] for e in payload[key]):raise ValueError('Local dependency crosses course boundary')
+        if key=='skill_edges' and any(not (skills[e['before_id']]&skills[e['after_id']]) for e in payload[key]):raise ValueError('Local dependency crosses course boundary')
+        if key=='chapter_edges' and any(chapters[e['before_id']]!=chapters[e['after_id']] for e in payload[key]):raise ValueError('Local dependency crosses course boundary')
     if any(r['course_id'] not in course_ids for r in payload['external_requirements']):raise ValueError('Unknown external requirement course')
     return courses,skills
 
@@ -54,7 +60,7 @@ def import_structure(source=SOURCE):
         if not admin:raise ValueError('An existing administrator is required')
         for c in courses:
             if not one(db,'SELECT id FROM curriculum_catalog_courses WHERE id=:i',i=c['id']):raise ValueError('Missing course '+c['id'])
-            actual={s['id'] for s in rows(db,'SELECT id FROM curriculum_catalog_skills WHERE course_id=:c',c=c['id'])}
+            actual={s['skill_id'] for s in rows(db,'SELECT skill_id FROM curriculum_course_skills WHERE course_id=:c',c=c['id'])}
             expected={s for ch in c['chapters'] for s in ch['skill_ids']}
             if actual!=expected:raise ValueError('Course knowledge scope has changed: '+c['id'])
             for ch in c['chapters']:

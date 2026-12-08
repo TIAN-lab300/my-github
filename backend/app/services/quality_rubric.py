@@ -58,6 +58,17 @@ target_action=skip：不生成target任务，但先修未掌握时仍需先修�
 每项activity和deliverable都用至少8个字说明具体操作和产出，不使用短标签。每项question_count从绑定素材复制整数1；minutes只能为该素材min_minutes到max_minutes之间的整数。reason保持简明，不展开重复整段规则，节约输出长度。不要输出标准答案给学习者。
 """
 
+# Keep the decision sequence explicit for the cases that failed in the first
+# teaching-v4 provider run. Changing this text changes the instruction hash,
+# so earlier reports cannot be treated as evidence for this revision.
+INSTRUCTION_V4 += """
+输出前逐步自检，任何一步不满足就重新组织完整JSON：
+1. 状态只按以下顺序判断：target_action=skip且prerequisite.state=mastered时输出complete、tasks=[]；否则只要所需角色的正文或assessment素材缺失就输出draft、tasks=[]；其余输出candidate。不要因为assets非空就忽略缺失的assessment。
+2. candidate的任务序列严格固定：unknown为[prerequisite diagnose]，weak为[prerequisite remediate, prerequisite assessment]，mastered为空；其后learn接[target practice, target assessment]，review接[target review, target assessment]，skip不接目标任务。不得添加额外补救任务或省略目标任务。
+3. 每项任务先以role和skill_id筛选素材，再以kind选素材类型：diagnose/assessment选asset.kind=assessment，remediate/practice/review选asset.kind=example。先修任务只用-prereq-source素材，目标任务只用-source素材；复制对应asset_id、source_id、question_count，quote从对应source逐字摘取。
+4. prerequisite_decision仅由prerequisite.state决定：unknown=diagnose、weak=remediate、mastered=proceed。每个目标任务在先修非mastered时都要有相同的evidence_id及0.75门槛，其他任务gate=null。
+"""
+
 
 def checks(case,response):
     if case.get('contract')!=RUBRIC_VERSION:return legacy_checks(case,response)
@@ -84,8 +95,8 @@ def checks(case,response):
             declared=re.findall(r'(\d+)\s*(?:个|张|幅)?(?:完整)?(?:快照|状态图|栈帧快照)',str(t.get('activity',''))+' '+str(t.get('deliverable','')))
             traces=traces and all(int(n)==len(asset['states']) for n in declared)
     target_tasks=[t for t in tasks if t.get('role')=='target'];prior_tasks=[t for t in tasks if t.get('role')=='prerequisite']
-    kinds={t.get('kind') for t in target_tasks}
-    target_ok=not target_tasks if target=='skip' else ({'review' if target=='review' else 'practice','assessment'}<=kinds if ready else not tasks)
+    expected_target=[] if target=='skip' else ['review' if target=='review' else 'practice','assessment']
+    target_ok=([t.get('kind') for t in target_tasks]==expected_target) if ready else not target_tasks
     expected_prior=[] if decision=='proceed' else ['diagnose'] if decision=='diagnose' else ['remediate','assessment']
     prerequisite_ok=([t.get('kind') for t in prior_tasks]==expected_prior) if ready else not tasks
     order_ok=all(t.get('role')=='prerequisite' for t in tasks[:len(prior_tasks)])

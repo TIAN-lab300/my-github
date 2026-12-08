@@ -38,6 +38,22 @@ def calculate(db,student,class_id=None):
             'mastery':{'mastered':sum(v['probability']>=.75 for v in m.values()),'tested':len(m)}}
     learner_portrait=portrait(db,student,class_id,m,events,assignments,done,ontime,goals)
     goals=[{key:goal[key] for key in ('id','title','status')} for goal in goals]
+    # Resolve human-readable skill names for presentation: course catalogue
+    # first, then the learner's goal graphs (custom topics), then the legacy
+    # curated topics. Unknown ids stay untouched and render as-is upstream.
+    names={}
+    for r in rows(db,'SELECT id,name FROM curriculum_catalog_skills'): names[r['id']]=r['name']
+    for g in rows(db,'SELECT nodes FROM graph_versions WHERE owner_id=:u',u=student):
+        for n in json.loads(g['nodes']):
+            if n.get('name'): names.setdefault(n['id'],n['name'])
+    if not class_id:
+        from app.services.planning_rules import SKILLS as CURATED
+        for s in CURATED: names.setdefault(s['id'],s.get('name',s['id']))
+    for skill,item in m.items():
+        item['name']=names.get(skill)
+    for risk in risks:
+        if risk.get('evidence_ids'): risk['evidence_ids']=list(dict.fromkeys(risk['evidence_ids']))
+        if risk.get('skills'): risk['skill_names']=[names.get(s,s) for s in risk['skills']]
     return {'portrait':learner_portrait,'query_window':{'kind':'all_time','from':min((e['created_at'] for e in events),default=None),'through':max((e['created_at'] for e in events),default=None)},'progress_layers':layers,'learning_context':{'goals':goals,'class_id':class_id},'learning_behavior':{'actual_minutes':sum(e['minutes'] for e in events),'completed':len(done),'assigned':len(assignments),'completion_rate':len(done)/len(assignments) if assignments else None,'on_time_rate':len(ontime)/len(done) if done else None,'overdue':len(overdue)},'mastery_state':m,'evidence_quality':{'pending_review':pending,'valid_observations':sum(x['evidence_count'] for x in m.values())},'risk_summary':risks,'data_quality':{'status':'current','rules_version':'profile-v1','unknown_is_weak':False}}
 
 def snapshot(db,scope,scope_id,payload,watermark):
@@ -217,6 +233,8 @@ def records(start:str='',end:str='',class_id:str='',goal_id:str='',resource_id:s
     with transaction() as db:
         for key,(query,kind) in queries.items():
             result[key]=rows(db,'SELECT * FROM ('+query+') x WHERE x.student_id=:u'+suffix+' ORDER BY x.created_at DESC LIMIT 50 OFFSET :offset',**params) if not source or source==kind else []
+        from app.services.open_rubric_feedback import sanitize_attempt
+        result['attempts']=[sanitize_attempt(db,attempt) for attempt in result['attempts']]
     return {**result,'page':max(page,1),'page_size':50,'timezone':'UTC','message':'日期范围按记录UTC日期筛选，每类独立分页'}
 
 def current_classroom(id:str,user):

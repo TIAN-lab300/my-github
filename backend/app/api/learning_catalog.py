@@ -4,7 +4,7 @@ from collections import defaultdict
 from typing import Literal
 from pydantic import BaseModel,Field,StrictInt
 from fastapi import APIRouter,Depends
-from app.core.db import transaction,one,rows,run,insert,uid,now,dump,audit
+from app.core.db import DATA,transaction,one,rows,run,insert,uid,now,dump,audit
 from app.core.security import current_user,role,fail,resource_access
 from app.services.learning import bkt
 router=APIRouter()
@@ -94,6 +94,31 @@ class Question(BaseModel):
     phase:Literal['diagnostic','practice','retest']='practice'
     source:str=Field(min_length=1,max_length=2000)
 
+@router.get('/admin/learning/question-coverage')
+def question_coverage(user=Depends(current_user)):
+    role(user,'admin')
+    with transaction() as db:
+        courses=rows(db,'SELECT id,name FROM curriculum_catalog_courses ORDER BY name,id')
+        result=[]
+        for c in courses:
+            skills=rows(db,'''SELECT s.id,s.name FROM curriculum_course_skills cs
+                JOIN curriculum_catalog_skills s ON s.id=cs.skill_id
+                WHERE cs.course_id=:c ORDER BY s.name,s.id''',c=c['id'])
+            for s in skills:
+                counts={}
+                for phase in ('diagnostic','practice','retest'):
+                    counts[phase]={status:one(db,'''SELECT COUNT(DISTINCT question_id) AS n
+                        FROM learning_question_versions WHERE course_id=:c AND skill_id=:s
+                        AND phase=:p AND status=:status
+                        AND NOT EXISTS (SELECT 1 FROM learning_question_versions newer
+                            WHERE newer.question_id=learning_question_versions.question_id
+                            AND newer.version>learning_question_versions.version
+                            AND (learning_question_versions.status='draft' OR newer.status!='draft'))''',c=c['id'],s=s['id'],p=phase,status=status)['n']
+                        for status in ('published','draft','disabled')}
+                result.append({'course_id':c['id'],'course_name':c['name'],
+                    'skill_id':s['id'],'skill_name':s['name'],'counts':counts})
+        return {'items':result}
+
 @router.get('/learning/courses/{id}/question-bank')
 def course_question_bank(id:str,user=Depends(current_user)):
     role(user,'teacher','admin')
@@ -145,6 +170,7 @@ def publish_question(id:str,body:Review,user=Depends(current_user)):
     with transaction() as db:
         q=one(db,'SELECT * FROM learning_question_versions WHERE id=:i',i=id)
         if not q or q['status']!='draft':fail(409,'只能发布草稿题目')
+        require_reviewed_public_source(db,q)
         c=course(db,q['course_id'])
         if c['assessment_mode']=='project_rubric' and q['phase']!='practice':fail(409,'实践项目题目仅可用于练习')
         validation=check_question(db,id)
@@ -154,17 +180,50 @@ def publish_question(id:str,body:Review,user=Depends(current_user)):
     with transaction() as db:
         current=one(db,'SELECT * FROM learning_question_versions WHERE id=:i',i=id)
         if current!=q:fail(409,'审核期间题目已变化，请重新提交审核','QUESTION_REVISION_CHANGED')
+        require_reviewed_public_source(db,current)
         if teaching:
             insert(db,'curriculum_validation_events',id=uid(),revision_id=validation['revision_id'],method='automatic_teaching_v1',status=teaching['status'],checks=dump(teaching),reviewer_id=None,created_at=now())
             validation['teaching_review']=teaching['status']
-        if not teaching or teaching['status']!='failed':
+        if body.confirmed or (teaching and teaching['status']=='passed'):
             run(db,"UPDATE learning_question_versions SET status='published',reviewer_id=:u WHERE id=:i",u=user['id'] if body.confirmed else None,i=id)
             if body.confirmed:
                 insert(db,'curriculum_validation_events',id=uid(),revision_id=validation['revision_id'],method='human_review',status='passed',checks=dump({'confirmed':True}),reviewer_id=user['id'],created_at=now())
             audit(db,user['id'],'learning_question_published',id)
     if teaching and teaching['status']=='failed':
         fail(422,'自动教学审查未通过：'+'；'.join(teaching['issues']),'QUESTION_TEACHING_REVIEW_FAILED')
+    if teaching and teaching['status']!='passed':
+        fail(503,'自动教学审查暂不可用，题目仍为草稿；请稍后重试或完成真实人工复核后发布','QUESTION_TEACHING_REVIEW_UNAVAILABLE')
     return {'ok':True,'automatic_validation':validation,'teaching_validation':teaching,'human_reviewed':body.confirmed}
+
+
+@router.post('/learning/questions/{id}/review-content')
+def review_question_draft(id:str,user=Depends(current_user)):
+    role(user,'admin')
+    from app.services.curriculum_governance import check_question,review_question_content
+    with transaction() as db:
+        question=one(db,"SELECT * FROM learning_question_versions WHERE id=:i AND status='draft'",i=id)
+        if not question:fail(409,'仅可审查草稿题目')
+        validation=check_question(db,id)
+        knowledge=skill(db,question['course_id'],question['skill_id'])
+    if validation['status']!='passed':fail(422,'题目未通过结构校验','QUESTION_VALIDATION_FAILED')
+    teaching=review_question_content(question,knowledge['name'])
+    with transaction() as db:
+        current=one(db,'SELECT * FROM learning_question_versions WHERE id=:i',i=id)
+        if current!=question:fail(409,'审查期间题目已变化，请重新审查','QUESTION_REVISION_CHANGED')
+        insert(db,'curriculum_validation_events',id=uid(),revision_id=validation['revision_id'],method='automatic_teaching_v1',status=teaching['status'],checks=dump(teaching),reviewer_id=None,created_at=now())
+    from app.services.curriculum_governance import QUESTION_REVIEW_CONTRACT
+    return {'status':'draft','published':False,'review_contract':QUESTION_REVIEW_CONTRACT,'automatic_validation':validation,'teaching_validation':teaching}
+
+def require_reviewed_public_source(db,question):
+    try: source=json.loads(question['source'])
+    except (TypeError,ValueError):return
+    if not isinstance(source,dict) or source.get('kind')!='public_reference':return
+    citations=rows(db,'''SELECT r.scope,r.status,v.review_status FROM question_source_citations c
+        JOIN resource_versions v ON v.id=c.resource_version_id
+        JOIN resources r ON r.id=v.resource_id
+        WHERE c.question_version_id=:q''',q=question['id'])
+    if not citations or any(c['scope']!='school' or c['status']!='published' or c['review_status']!='approved' for c in citations):
+        fail(409,'公开来源尚未由管理员审核并发布，题目不可发布','QUESTION_SOURCE_REVIEW_REQUIRED')
 
 @router.post('/learning/questions/{id}/disable')
 def disable_question(id:str,user=Depends(current_user)):
@@ -207,6 +266,13 @@ def learning_course(id:str,user=Depends(current_user)):
         c['imported_materials']=imported_course_materials(db,user,id)
         c['skills']=rows(db,'SELECT s.id,s.name,s.status FROM curriculum_course_skills cs JOIN curriculum_catalog_skills s ON s.id=cs.skill_id WHERE cs.course_id=:c ORDER BY id',c=id)
         c['chapters']=rows(db,'SELECT * FROM learning_chapters h WHERE course_id=:c AND EXISTS (SELECT 1 FROM learning_skill_chapters m WHERE m.chapter_id=h.id) ORDER BY position',c=id)
+        from app.services.chapter_structure import snapshot
+        c['chapter_structure']=snapshot(db,id)
+        c['chapters']=c['chapter_structure']['chapters']
+        for s in c['skills']:
+            matches=[ch for ch in c['chapters'] if s['id'] in ch['skill_ids']]
+            s['chapter_ids']=[ch['id'] for ch in matches]
+            s['chapter_names']=[ch['title'] for ch in matches]
         c['project_rubrics']=[json.loads(r['payload']) for r in rows(db,'SELECT payload FROM learning_project_rubrics WHERE course_id=:c ORDER BY skill_id',c=id)]
         c['bank_releases']=rows(db,'''SELECT DISTINCT r.id,r.provenance,r.review_kind FROM learning_bank_releases r
             JOIN learning_bank_release_items i ON i.release_id=r.id
@@ -252,7 +318,7 @@ class Paper(BaseModel):
 
 
 class GapFill(BaseModel):
-    skill_ids:list[str]=Field(min_length=1,max_length=12)
+    skill_ids:list[str]=Field(min_length=1,max_length=30)
     phase:Literal['diagnostic','practice','retest']='diagnostic'
 
 
@@ -271,25 +337,99 @@ def fill_course_content_gaps(id:str,body:GapFill,user=Depends(current_user)):
     if not nodes:
         return {'generated':0,'message':'所选知识点已有可用题目，无需联网补齐'}
     from app.services.public_diagnostic import fill_missing
-    report={};generated=fill_missing(nodes,report)
+    report={};generated=[]
+    for offset in range(0,len(nodes),12):
+        generated.extend(fill_missing(nodes[offset:offset+12],report))
     with transaction() as db:
         # Recheck the course mapping after the network/model call.
         for node in nodes:skill(db,id,node['id'])
         from app.services.content_gap_filler import persist_generated
-        stored=persist_generated(db,user['id'],None,generated,body.phase+'_question')
+        stored=persist_generated(db,user['id'],None,generated,body.phase+'_question',course_id=id)
     return {'generated':len(generated),'stored':stored,'coverage_gaps':[
         {'skill_id':node['id'],'name':node['name'],'reason':report.get(node['id'])}
         for node in nodes if node['id'] in report],
         'message':'联网内容已保存为个人资料和题库草稿；审核发布后可供正式组卷复用。'}
 
+@router.get('/admin/content-candidates')
+def content_candidates(status:Literal['local_draft','approved','rejected']='local_draft',user=Depends(current_user)):
+    role(user,'admin')
+    with transaction() as db:
+        return rows(db,'''SELECT c.id,c.title,c.canonical_url,c.provider,c.content_hash,c.excerpt,
+            c.status,c.created_at,j.course_id,j.skill_id,j.goal_id
+            FROM external_content_candidates c JOIN content_gap_jobs j ON j.id=c.job_id
+            WHERE c.status=:status ORDER BY c.created_at DESC,c.id DESC LIMIT 100''',status=status)
+
+class CandidateReview(BaseModel):
+    approved:bool
+    confirmed:bool=True
+    source_license:str=''
+    reason:str=''
+
+@router.post('/admin/content-candidates/{id}/review')
+def review_content_candidate(id:str,body:CandidateReview,user=Depends(current_user)):
+    role(user,'admin')
+    if not body.confirmed:fail(422,'请先核对来源、正文和使用权限')
+    if body.approved and not body.source_license.strip():fail(422,'批准时必须填写来源与使用许可')
+    if not body.approved and not body.reason.strip():fail(422,'拒绝时请填写原因')
+    with transaction() as db:
+        candidate=one(db,'''SELECT c.*,j.course_id,j.skill_id FROM external_content_candidates c
+            JOIN content_gap_jobs j ON j.id=c.job_id WHERE c.id=:i''',i=id)
+        if not candidate:fail(404,'候选来源不存在')
+        if candidate['status']!='local_draft':fail(409,'候选来源已复核')
+        if not body.approved:
+            run(db,"UPDATE external_content_candidates SET status='rejected' WHERE id=:i",i=id)
+            audit(db,user['id'],'content_candidate_rejected',id,body.reason.strip()[:1000])
+            return {'status':'rejected'}
+        excerpt=candidate['excerpt'].strip()
+        if len(excerpt)<30:fail(422,'正文摘录不足，无法批准')
+        course_id=candidate['course_id'];skill_id=candidate['skill_id']
+        if course_id:skill(db,course_id,skill_id)
+        resource_id=uid();version_id=uid();storage=uid()+'.txt'
+        resource_file=DATA/'files'/storage
+        resource_file.write_text(excerpt,encoding='utf-8')
+        try:
+            insert(db,'resources',id=resource_id,owner_id=user['id'],class_id=None,scope='school',
+                   title=candidate['title'][:200] or '审核通过的公开资料',
+                   description='经管理员核对的公开网页正文摘录',tags=dump(['公开来源','已审核']),
+                   source_license=body.source_license.strip()[:1000],cloud_allowed=0,kind='text',
+                   status='published',current_version=version_id,version=1,created_at=now())
+            insert(db,'resource_versions',id=version_id,resource_id=resource_id,
+                   filename='reviewed-web-excerpt.txt',storage_key=storage,mime='text/plain',
+                   bytes=len(excerpt.encode('utf-8')),hash=candidate['content_hash'],body=excerpt,
+                   parse_status='ready',index_status='indexed',review_status='approved',
+                   extraction_json=dump({'source_url':candidate['canonical_url'],'provider':candidate['provider'],
+                                         'reviewed_by':user['id'],'reviewed_at':now()}),created_at=now())
+            run(db,'INSERT INTO chunks(resource_id,version_id,body) VALUES (:r,:v,:b)',r=resource_id,v=version_id,b=excerpt)
+            if course_id and not one(db,'''SELECT id FROM learning_material_links WHERE course_id=:c
+                AND skill_id=:s AND resource_version_id=:v''',c=course_id,s=skill_id,v=version_id):
+                insert(db,'learning_material_links',id=uid(),course_id=course_id,skill_id=skill_id,
+                       resource_id=resource_id,resource_version_id=version_id,locator='已审核公开网页正文摘录')
+            run(db,'''UPDATE question_source_citations SET resource_version_id=:new
+                WHERE resource_version_id=:old AND question_version_id IN
+                (SELECT id FROM learning_question_versions WHERE course_id=:course AND skill_id=:skill)''',
+                new=version_id,old=candidate['resource_version_id'],course=course_id,skill=skill_id)
+            run(db,"UPDATE external_content_candidates SET status='approved',resource_id=:r,resource_version_id=:v WHERE id=:i",
+                r=resource_id,v=version_id,i=id)
+            audit(db,user['id'],'content_candidate_approved',id,dump({'resource_id':resource_id,'source_url':candidate['canonical_url']}))
+        except Exception:
+            resource_file.unlink(missing_ok=True)
+            raise
+    return {'status':'approved','resource_id':resource_id,'resource_version_id':version_id}
+
 def available_questions(db,user,course_id,skill_id,phase,kind="all"):
-    candidates=rows(db,"SELECT v.* FROM learning_question_versions v WHERE course_id=:c AND skill_id=:s AND phase=:p AND status='published' AND NOT EXISTS (SELECT 1 FROM learning_question_versions newer WHERE newer.question_id=v.question_id AND newer.status='published' AND newer.version>v.version) ORDER BY question_id",c=course_id,s=skill_id,p=phase)
+    candidates=rows(db,"SELECT v.* FROM learning_question_versions v WHERE course_id=:c AND skill_id=:s AND phase=:p AND status='published' AND NOT EXISTS (SELECT 1 FROM learning_question_versions newer WHERE newer.question_id=v.question_id AND newer.status!='draft' AND newer.version>v.version) ORDER BY question_id",c=course_id,s=skill_id,p=phase)
     if kind!='all':
         candidates=[question for question in candidates if question['kind']==kind]
     if phase=='retest':
         exposed={r['question_id'] for r in rows(db,'SELECT v.question_id FROM learning_assessment_items i JOIN learning_assessments a ON a.id=i.assessment_id JOIN learning_question_versions v ON v.id=i.question_version_id WHERE a.student_id=:u',u=user['id'])}
         candidates=[q for q in candidates if q['question_id'] not in exposed]
     linked=one(db,"SELECT b.goal_id FROM course_goal_bindings b JOIN goals g ON g.id=b.goal_id WHERE b.course_id=:c AND g.student_id=:u AND g.status!='archived'",c=course_id,u=user['id'])
+    if not linked:
+        linked=one(db,"""SELECT g.id AS goal_id FROM goals g
+            JOIN project_goal_contexts p ON p.goal_id=g.id
+            JOIN json_each(p.skill_ids) j
+            WHERE g.student_id=:u AND g.status!='archived'
+            AND json_extract(p.analysis,'$.goal_type')='course' AND j.value=:s""",u=user['id'],s=skill_id)
     if linked:
         from app.services.assessment_sessions import recover_history,question_keys
         recover_history(db,user['id'])
@@ -322,7 +462,8 @@ def create_paper(body:Paper,user=Depends(current_user)):
             chosen+=candidates[:body.per_skill]
         if missing:fail(409,'无法组卷：'+ '；'.join(missing)+'。请减少题数、选择其他知识点，或请管理员补齐并发布对应用途题目；重测排除已见题。','QUESTION_COVERAGE_GAP')
         ident=uid();insert(db,'learning_assessments',id=ident,student_id=user['id'],course_id=body.course_id,phase=body.phase,created_at=now())
-        for position,q in enumerate(chosen):insert(db,'learning_assessment_items',id=uid(),assessment_id=ident,question_version_id=q['id'],skill_id=q['skill_id'],position=position,snapshot=dump(q))
+        from app.services.option_order import course_snapshot
+        for position,q in enumerate(chosen):insert(db,'learning_assessment_items',id=uid(),assessment_id=ident,question_version_id=q['id'],skill_id=q['skill_id'],position=position,snapshot=dump(course_snapshot(q)))
     return {'id':ident}
 
 def owned(db,user,id):
@@ -347,6 +488,9 @@ def paper(id:str,user=Depends(current_user)):
             a['questions'].append(public)
         a['draft_answers']=json.loads(a['draft_answers'])
         if a['status']=='submitted':
+            from datetime import datetime
+            elapsed=(datetime.fromisoformat(a['submitted_at'])-datetime.fromisoformat(a['created_at'])).total_seconds()
+            a['elapsed_minutes']=min(1440,max(1,int((max(0,elapsed)+59)//60)))
             a['evaluation']=one(db,'SELECT * FROM learning_evaluations WHERE assessment_id=:i',i=id)
             a['skill_evaluations']=rows(db,'SELECT * FROM learning_skill_evaluations WHERE assessment_id=:i',i=id)
     return a

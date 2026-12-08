@@ -29,7 +29,7 @@ def upgrade():
         resource_version_id TEXT REFERENCES resource_versions(id),
         status TEXT NOT NULL DEFAULT 'local_draft' CHECK(status IN ('local_draft','approved','rejected')),
         created_at TEXT NOT NULL,
-        UNIQUE(canonical_url,content_hash))''')
+        UNIQUE(job_id,canonical_url,content_hash))''')
     op.execute('''CREATE TABLE question_source_citations(
         question_version_id TEXT NOT NULL REFERENCES learning_question_versions(id),
         resource_version_id TEXT NOT NULL REFERENCES resource_versions(id),

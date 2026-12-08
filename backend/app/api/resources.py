@@ -30,8 +30,9 @@ def historical_content(id:str,version_id:str,user=Depends(current_user)):
             if not referenced: fail(404,'历史来源不可访问')
             if r['scope']=='class': class_access(db,user,r['class_id'])
             elif r['scope']=='private': fail(404,'历史来源不可访问')
-        version=one(db,'SELECT id,body,parse_status,index_status,created_at FROM resource_versions WHERE resource_id=:r AND id=:v',r=id,v=version_id)
+        version=one(db,'SELECT id,body,filename,storage_key,parse_status,index_status,created_at FROM resource_versions WHERE resource_id=:r AND id=:v',r=id,v=version_id)
         if not version: fail(404,'历史版本不存在')
+        version['has_download']=bool(version.pop('storage_key'))
         return version
 
 @router.get('/resources/{id}/versions')
@@ -213,11 +214,15 @@ def review_extraction(id:str,body:dict,user=Depends(current_user)):
         if body.get('version')!=resource['version']: fail(409,'资料已变化，请刷新后复核')
         source=one(db,'SELECT * FROM resource_versions WHERE id=:id',id=resource['current_version'])
         if source['review_status']!='pending': fail(409,'该版本不需要复核')
+        external_url=json.loads(source['extraction_json']).get('url')
+        license_note=body.get('source_license')
+        if external_url and (not isinstance(license_note,str) or not license_note.strip() or len(license_note)>1000):
+            fail(422,'网页正文复核须填写具体来源与使用许可')
         version_id=uid()
         source.update(id=version_id,body=content,parse_status='ready',index_status='indexed',review_status='approved',error=None,created_at=now())
         insert(db,'resource_versions',**source)
         run(db,'INSERT INTO chunks VALUES(:r,:v,:b)',r=id,v=version_id,b=tokenize(content))
-        run(db,"UPDATE resources SET current_version=:v,status='draft',version=version+1 WHERE id=:r",v=version_id,r=id)
+        run(db,"UPDATE resources SET current_version=:v,status='draft',source_license=:license,version=version+1 WHERE id=:r",v=version_id,license=license_note.strip() if external_url else resource['source_license'],r=id)
         audit(db,user['id'],'resource_extraction_reviewed',id)
     return {'ok':True,'version_id':version_id}
 
@@ -258,8 +263,9 @@ def listing(q:str='',kind:str='',page:int=1,class_id:str='',status:str='',parse_
         return result[(page-1)*50:page*50]
 
 @router.post('/resources',status_code=201)
-async def upload(files:list[UploadFile]=File(...),title:str=Form(''),description:str=Form(...),tags:str=Form(...),source_license:str=Form(...),class_id:str=Form(''),cloud_allowed:bool=Form(True),user=Depends(current_user)):
+async def upload(files:list[UploadFile]=File(...),title:str=Form(''),description:str=Form(...),tags:str=Form(...),source_license:str=Form(...),class_id:str=Form(''),cloud_allowed:bool|None=Form(None),user=Depends(current_user)):
     role(user,'teacher','student','admin')
+    cloud_allowed=(user['role']!='student') if cloud_allowed is None else cloud_allowed
     if not description.strip() or not tags.strip() or not source_license.strip(): fail(422,'请填写说明、标签和来源权限')
     if len(files)>10: fail(422,'每批最多10份文件')
     with transaction() as db:
@@ -348,7 +354,7 @@ def link(body:dict,user=Depends(current_user)):
         personal=user['role']=='student'
         if user['role']=='teacher':class_access(db,user,body.get('class_id'),True)
         rid=uid();vid=uid()
-        insert(db,'resources',id=rid,owner_id=user['id'],class_id=body['class_id'] if user['role']=='teacher' else None,scope='private' if personal else 'class' if user['role']=='teacher' else 'school',title=body['title'][:200],description=body['description'][:3000],tags=str(body.get('tags',''))[:500],source_license='学生个人收藏；外链正文未导入' if personal else '教学资料链接，正文待授权导入与审核',cloud_allowed=int(body.get('cloud_allowed',True)),kind='link',current_version=vid,created_at=now())
+        insert(db,'resources',id=rid,owner_id=user['id'],class_id=body['class_id'] if user['role']=='teacher' else None,scope='private' if personal else 'class' if user['role']=='teacher' else 'school',title=body['title'][:200],description=body['description'][:3000],tags=str(body.get('tags',''))[:500],source_license='学生个人收藏；外链正文未导入' if personal else '教学资料链接，正文待授权导入与审核',cloud_allowed=int(body.get('cloud_allowed',not personal)),kind='link',current_version=vid,created_at=now())
         insert(db,'resource_versions',id=vid,resource_id=rid,filename=url,bytes=0,hash=hashlib.sha256(url.encode()).hexdigest(),body='',parse_status='not_applicable',index_status='not_applicable',created_at=now())
     return {'id':rid}
 
@@ -361,12 +367,36 @@ def publish(id:str,user=Depends(current_user)):
     with transaction() as db:
         r=resource_access(db,user,id,True);v=one(db,'SELECT * FROM resource_versions WHERE id=:id',id=r['current_version'])
         role(user,'teacher','admin')
-        if v['parse_status'] not in ('ready','not_applicable'): fail(409,'正文解析失败，不能发布')
+        reasons=publication_blockers(r,v)
+        if reasons: fail(409,'；'.join(reasons),'RESOURCE_NOT_READY')
         run(db,"UPDATE resources SET status='published',version=version+1 WHERE id=:id",id=id)
         from app.services.vector_index import enqueue as enqueue_vector
         if v['parse_status']=='ready': enqueue_vector(db,v['id'])
         audit(db,user['id'],'resource_published',id)
     return {'ok':True}
+
+def publication_blockers(resource,version):
+    reasons=[]
+    if not version or version['parse_status'] not in ('ready','not_applicable'):
+        reasons.append('正文尚未完成解析')
+    if version and version['review_status']=='pending':
+        reasons.append('识别或外部正文尚待人工复核')
+    if version and version['parse_status']=='ready' and version['index_status']!='indexed':
+        reasons.append('正文索引尚未就绪')
+    if not str(resource['source_license'] or '').strip():
+        reasons.append('缺少来源与使用许可说明')
+    if version and json.loads(version['extraction_json']).get('url') and resource['source_license']=='教学资料链接，正文待授权导入与审核':
+        reasons.append('网页正文仍使用来源许可占位说明')
+    return reasons
+
+@router.get('/resources/{id}/publish-readiness')
+def publish_readiness(id:str,user=Depends(current_user)):
+    role(user,'teacher','admin')
+    with transaction() as db:
+        resource=resource_access(db,user,id,True)
+        version=one(db,'SELECT * FROM resource_versions WHERE id=:id',id=resource['current_version'])
+        reasons=publication_blockers(resource,version)
+    return {'ready':not reasons,'reasons':reasons,'version':resource['version']}
 
 @router.post('/resources/{id}/withdraw')
 def withdraw(id:str,user=Depends(current_user)):

@@ -92,11 +92,29 @@ def record(path_id, body, user):
     from app.services.engineering_goals import model_call
     message=None
     try:
-        response,config_id=model_call('DailyStudyQuiz', {
-            'topic':item['name'],'learning_notes':content,
-            'planned_minutes':planned_minutes(item,day),'actual_minutes':body.minutes,
-            'instruction':'根据本次所学生成3道单选理解题。每题提供4个互异选项、唯一正确下标0至3，并简要解释。另外返回 analysis 字符串，简述记录是否对应任务、计划与实际时长的差异，以及下一步应补强或确认什么。仅凭时长不判断掌握度。返回 questions 数组，字段 prompt、options、answer、explanation。'})
-        questions=validated_questions(response.get('questions'),item['skill_id'])
+        try:
+            response,config_id=model_call('DailyStudyQuiz', {
+                'topic':item['name'],'learning_notes':content,
+                'planned_minutes':planned_minutes(item,day),'actual_minutes':body.minutes,
+                'instruction':'返回JSON对象：questions恰好3道单选理解题，每题含简短prompt、4个互异的简短options、整数answer(0至3)、简短explanation；analysis用一句话说明任务对应情况、时长差异和待补强点。仅凭时长不判断掌握度。控制篇幅以完整返回所有题目。'})
+        except HTTPException as exc:
+            if not isinstance(exc.detail,dict) or exc.detail.get('code')!='MODEL_OUTPUT_TRUNCATED':raise
+            response={};config_id=None
+        raw_questions=response.get('questions')
+        candidate_count=len(raw_questions) if isinstance(raw_questions,list) else 0
+        questions=usable_questions(raw_questions,item['skill_id'])
+        if len(questions)<3:
+            missing=3-len(questions)
+            repair,repair_config_id=model_call('DailyStudyQuiz',{
+                'topic':item['name'],'learning_notes':content,
+                'existing_prompts':[q['prompt'] for q in questions],
+                'instruction':f'返回JSON对象，只含questions数组，恰好{missing}道新单选题。每题简短，字段为prompt、options(4个互异简短字符串)、answer(整数0至3)、explanation(简短字符串)。不重复已有题干；控制篇幅，保证JSON完整。'})
+            repair_questions=repair.get('questions')
+            candidate_count+=len(repair_questions) if isinstance(repair_questions,list) else 0
+            questions.extend(usable_questions(repair_questions,item['skill_id'],{q['prompt'] for q in questions},missing))
+            config_id=config_id or repair_config_id
+        if len(questions)!=3:
+            fail(503,f'模型返回{candidate_count}道候选题，其中{len(questions)}/3道有效，请重试','MODEL_SCHEMA_INVALID')
         analysis=response.get('analysis')
         if isinstance(analysis,str) and analysis.strip():
             questions[0]['study_analysis']=analysis.strip()[:600]
@@ -132,6 +150,18 @@ def validated_questions(raw,skill,count=3):
             fail(503,'模型题目格式无效，请重试','MODEL_SCHEMA_INVALID')
         prompts.add(prompt.strip())
         result.append({'id':uid(),'skill':skill,'prompt':prompt.strip(),'options':options,'answer':str(answer),'explanation':explanation})
+    return result
+
+
+def usable_questions(raw,skill,existing=None,limit=3):
+    result=[];prompts=set(existing or ())
+    if not isinstance(raw,list):return result
+    for candidate in raw:
+        try:question=validated_questions([candidate],skill,count=1)[0]
+        except HTTPException:continue
+        if question['prompt'] in prompts:continue
+        prompts.add(question['prompt']);result.append(question)
+        if len(result)==limit:break
     return result
 
 

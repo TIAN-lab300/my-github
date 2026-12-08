@@ -1,5 +1,7 @@
 import {useEffect,useState} from 'react';
 import {api} from './api';
+import {ActivityTimer} from './ActivityTimer';
+import {activityMinutes,clearActivity} from './activityClock';
 
 type StudyRecord = {
   id:string; path_id:string; item_id:string; local_date:string; minutes:number; content:string; error?:string; planned_minutes?:number; analysis?:string;
@@ -18,6 +20,8 @@ export function DailyStudy({pathId,items,onChanged}:{pathId:string;items:{id:str
   const [selected,setSelected]=useState<StudyRecord>();
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState('');
+  const [itemId,setItemId]=useState(items[0]?.id||'');
+  useEffect(()=>{if(!items.some(item=>item.id===itemId))setItemId(items[0]?.id||'')},[items,itemId]);
   const base='/paths/'+pathId+'/daily-study';
   useEffect(()=>{
     let live=true;
@@ -42,13 +46,14 @@ export function DailyStudy({pathId,items,onChanged}:{pathId:string;items:{id:str
     {!!items.length&&<form onSubmit={e=>{
       e.preventDefault();
       const form=new FormData(e.currentTarget);
-      void save(()=>api(base,'POST',{item_id:form.get('item'),local_date:form.get('day'),
-        minutes:Number(form.get('minutes')),content:form.get('content'),model_consent:form.get('consent')==='on'}));
+      const timerId='daily:'+pathId+':'+String(form.get('item'))+':'+today();
+      void save(async()=>{const result=await api<StudyRecord>(base,'POST',{item_id:form.get('item'),local_date:form.get('day'),
+        minutes:activityMinutes(timerId),content:form.get('content'),model_consent:form.get('consent')==='on'});clearActivity(timerId);return result});
     }}>
       <fieldset disabled={busy}>
-        <label className="field">学习任务<select name="item">{items.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
-        <label className="field">学习日期<input type="date" name="day" defaultValue={today()} max={today()} required/></label>
-        <label className="field">实际学习分钟<input type="number" name="minutes" min={1} max={1440} required/></label>
+        <label className="field">学习任务<select name="item" value={itemId} onChange={e=>setItemId(e.target.value)}>{items.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+        <label className="field">学习日期<input type="date" name="day" value={today()} readOnly required/></label>
+        <ActivityTimer id={'daily:'+pathId+':'+itemId+':'+today()} label="当日学习用时"/>
         <label className="field">实际学习内容<textarea name="content" placeholder="写下学了什么、完成了哪些练习或遇到了什么问题" maxLength={3000} required/></label>
         <label><input type="checkbox" name="consent" required/>允许模型读取本次填写的学习内容以生成测验</label>
         <div className="actions"><button type="submit" className="primary">{busy?'正在处理…':'保存学习记录并生成测验'}</button></div>

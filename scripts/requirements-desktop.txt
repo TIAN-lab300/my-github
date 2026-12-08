@@ -1,0 +1,2 @@
+# Desktop prototype dependencies, separate from the server environment.
+PySide6>=6.10,<7

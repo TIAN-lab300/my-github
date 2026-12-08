@@ -1,4 +1,4 @@
-param([ValidateRange(1024,65535)][int]$Port=8001)
+﻿param([ValidateRange(1024,65535)][int]$Port=8001)
 $ErrorActionPreference='Stop'
 Set-Location (Split-Path $PSScriptRoot -Parent)
 $python=Join-Path (Get-Location) '.venv/Scripts/python.exe'

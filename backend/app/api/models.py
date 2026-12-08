@@ -124,7 +124,10 @@ def evaluate(id:str,user=Depends(current_user)):
         raise
     success=result.get('ok') is True
     with transaction() as db:
-        run(db,"UPDATE model_configs SET status=CASE WHEN status='active' THEN status ELSE :s END,evaluation=:e WHERE id=:id AND status!='deleted'",s='approved' if success else 'failed',e=dump({'json_ok':success,'search_verified':False,'checked_at':now()}),id=id)
+        from app.services.quality_policy import connection_evaluation
+        current=one(db,'SELECT * FROM model_configs WHERE id=:id',id=id)
+        evaluation=connection_evaluation(current,success,now())
+        run(db,"UPDATE model_configs SET status=CASE WHEN status='active' THEN status ELSE :s END,evaluation=:e WHERE id=:id AND status!='deleted'",s='approved' if success else 'failed',e=dump(evaluation),id=id)
         audit(db,user['id'],'model_evaluated',id)
     return {'json_ok':success,'search_verified':False,'message':'仅验证JSON连通；未验证联网搜索或完整AI质量集'}
 
@@ -166,6 +169,31 @@ def start_quality_run(id:str,body:dict,background:BackgroundTasks,user=Depends(c
     from app.services.quality_jobs import prepare_job,execute_job
     job=prepare_job(id,user['id']);background.add_task(execute_job,id,job['id'])
     return {'id':job['id'],'status':job['status'],'total':60}
+
+
+@router.post('/admin/model-configs/{id}/quality-v5-pilot')
+def quality_v5_pilot(id:str,body:dict,user=Depends(current_user)):
+    role(user,'admin')
+    from app.services.quality_activity_pilot import run_pilot
+    return run_pilot(id,body.get('topic'),user['id'],body.get('scenario','default'),body.get('material_version','v1'))
+
+@router.get('/admin/model-configs/{id}/quality-v5-pilots')
+def quality_v5_pilots(id:str,user=Depends(current_user)):
+    role(user,'admin')
+    from app.services.quality_activity_pilot import list_pilots
+    return list_pilots(id)
+
+@router.get('/admin/model-configs/{id}/quality-v5-pilots/{report_id}')
+def quality_v5_pilot_detail(id:str,report_id:str,user=Depends(current_user)):
+    role(user,'admin')
+    from app.services.quality_activity_pilot import read_pilot
+    return read_pilot(id,report_id)
+
+@router.post('/admin/model-configs/{id}/quality-v5-pilots/{report_id}/review')
+def quality_v5_pilot_review(id:str,report_id:str,body:dict,user=Depends(current_user)):
+    role(user,'admin')
+    from app.services.quality_activity_pilot import review_pilot
+    return review_pilot(id,report_id,body,user['id'])
 
 @router.get('/admin/model-configs/{id}/quality-runs/{run_id}')
 def quality_run_status(id:str,run_id:str,user=Depends(current_user)):

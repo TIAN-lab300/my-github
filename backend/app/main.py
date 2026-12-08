@@ -35,6 +35,16 @@ async def lifespan(app):
         await asyncio.gather(*workers)
 
 app=FastAPI(title='知行智能学习平台',version='0.1.0',lifespan=lifespan)
+from app.api.chapter_structure import router as chapter_structure_router
+app.include_router(chapter_structure_router,prefix='/api/v1')
+from app.api.prerequisite_maintenance import router as prerequisite_maintenance_router
+app.include_router(prerequisite_maintenance_router,prefix='/api/v1')
+from app.api.desktop_setup import router as desktop_setup_router
+app.include_router(desktop_setup_router)
+from app.api.open_rubrics import router as open_rubrics_router
+app.include_router(open_rubrics_router,prefix='/api/v1')
+from app.api.question_import import router as question_import_router
+app.include_router(question_import_router,prefix='/api/v1')
 extra_hosts=[h.strip() for h in os.getenv('ZHIXING_ALLOWED_HOSTS','').split(',') if h.strip()]
 app.add_middleware(TrustedHostMiddleware,allowed_hosts=['127.0.0.1','localhost','testserver',*extra_hosts])
 

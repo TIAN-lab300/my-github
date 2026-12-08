@@ -28,14 +28,14 @@ def fill_missing(nodes, report=None):
         for domain in ('icourse163.org','xuetangx.com','higher.smartedu.cn','ocw.mit.edu',None):
             prefix=('site:'+domain+' ') if domain else ''
             try:
-                records=web_evidence.search_web(prefix+keywords,timeout=20.0)
+                records=web_evidence.search_web(prefix+keywords,timeout=60.0)
             except web_evidence.SearchProviderError as exc:
                 status=str(exc)
                 if exc.status in (401,403,429):
                     return None,status
                 continue
             except httpx.TimeoutException:
-                status='联网搜索请求超时（20 秒）'
+                status='联网搜索请求超时（60 秒）'
                 continue
             except (ValueError,OSError,httpx.HTTPError):
                 status='联网搜索连接失败或响应格式异常'

@@ -37,6 +37,8 @@ def save_draft(body:dict,user=Depends(current_user)):
         existing=one(db,'SELECT * FROM project_goal_proposals WHERE id=:i AND student_id=:u',i=body.get('draft_id',''),u=user['id']) if body.get('draft_id') else None
         if body.get('draft_id') and not existing:fail(404,'草稿不存在')
         if existing and existing['confirmed_goal_id']:fail(409,'该草稿已确认为目标，请新建草稿')
+        if existing and one(db,'SELECT id FROM goal_supplement_units WHERE proposal_id=:p',p=existing['id']) and description.strip()!=existing['description']:
+            fail(409,'已有工程补充审核记录；可修改截止日期和每周分钟，调整目标描述请新建草稿')
         prior=json.loads(existing['analysis']) if existing else {}
         unchanged=bool(existing and existing['description']==description.strip())
         if existing and mode is not None and existing['mode']!='draft' and mode!=existing['mode']:unchanged=False
@@ -60,6 +62,8 @@ def delete_draft(id:str,user=Depends(current_user)):
         draft=one(db,'SELECT confirmed_goal_id FROM project_goal_proposals WHERE id=:i AND student_id=:u',i=id,u=user['id'])
         if not draft:fail(404,'草稿不存在')
         if draft['confirmed_goal_id']:fail(409,'该草稿已确认为目标')
+        if one(db,'SELECT id FROM goal_supplement_units WHERE proposal_id=:p',p=id):
+            fail(409,'已有工程补充审核记录，不能删除提案')
         run(db,'DELETE FROM project_goal_proposals WHERE id=:i',i=id)
         audit(db,user['id'],'engineering_goal_draft_deleted',id)
     return {'id':id}

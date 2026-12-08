@@ -1,4 +1,4 @@
-param([switch]$Demo)
+﻿param([switch]$Demo)
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path $PSScriptRoot -Parent
 $env:PYTHONUTF8 = '1'

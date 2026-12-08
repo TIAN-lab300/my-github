@@ -25,7 +25,8 @@ def catalog(user=Depends(current_user)):
         courses=rows(db,'SELECT * FROM curriculum_catalog_courses ORDER BY elective,year,id')
         for c in courses:
             from app.core.db import one
-            c['chapter_count']=one(db,'SELECT count(*) n FROM learning_chapters h WHERE course_id=:c AND EXISTS (SELECT 1 FROM learning_skill_chapters m WHERE m.chapter_id=h.id)',c=c['id'])['n']
+            c['chapter_count']=one(db,'SELECT count(*) n FROM learning_chapters WHERE course_id=:c',c=c['id'])['n']
+            c['assigned_skill_count']=one(db,'SELECT count(DISTINCT m.skill_id) n FROM learning_skill_chapters m JOIN curriculum_course_skills cs ON cs.course_id=m.course_id AND cs.skill_id=m.skill_id WHERE m.course_id=:c',c=c['id'])['n']
             from app.services.course_material_access import visible_materials,imported_course_materials
             visible=visible_materials(db,user,c['id'])+imported_course_materials(db,user,c['id'])
             c['readable_material_count']=len({m['resource_id'] for m in visible if m['kind']!='link'})

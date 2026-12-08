@@ -64,7 +64,8 @@ export function PersonalPortrait({portrait,goals,onGrade,classes,onShare}:{
     <option value="">未填写</option>{['大一','大二','大三','大四'].map((label,index)=><option key={label} value={index+1}>{label}</option>)}
    </select></label><button type="submit">保存年级</button>
   </form>
-  {classes.length>0&&<details><summary>向班级共享画像分数</summary>
+  {/* 向班级共享画像分数：隐私相关功能暂缓开放，前端暂不渲染；后端 /learners/me/profile/shares 接口与 class_portrait_shares 表保留，待恢复时还原此 details 块 */}
+  {false&&classes.length>0&&<details><summary>向班级共享画像分数</summary>
    <p className="muted">共享六维分数和统计依据。</p>
    <div className="actions">{classes.map(item=><label key={item.id}>
     <input type="checkbox" checked={!!item.portrait_shared} onChange={e=>onShare(item.id,e.target.checked)}/> {item.name}

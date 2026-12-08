@@ -1,0 +1,716 @@
+{
+  "course_id": "public-C06",
+  "date": "2026-12-08",
+  "language_baseline": "C++17及以后常见语义，需按学校课程版本复核",
+  "units": [
+    {
+      "skill_id": "public-C06-K001",
+      "title": "C++类型与引用",
+      "body": "类型决定可执行的操作、表示及转换规则。引用为已有对象提供别名，不是持有另一个独立对象的副本。普通非const左值引用必须在定义时绑定合适的左值；引用一旦绑定，后续赋值作用于所引用对象，不是把引用重新绑定到另一个对象。const引用限制通过该引用进行的修改，不保证底层对象在所有访问路径下都不可改变。\n\n例如先有int x=2，再声明int& r=x，执行r=5将修改x。若另有int y=7，执行r=y会把y的值赋给x，r仍引用x。应分别画出对象、别名和值，避免把赋值当成改绑。引用不自动承担所有权责任，也不能普遍延长任意对象的生命周期。\n\n练习时先判断表达式的类型和绑定对象，再检查允许的修改。检查边界：本文只讨论普通int及左值引用，不把临时对象寿命延长、转发引用或重载赋值的规则混入例子。",
+      "body_sha256": "50c79cd972cc407c5f20995763b2f5a3428af6ff544b3912399b5d57252e028f",
+      "source_url": "https://en.cppreference.com/cpp/language/reference_initialization",
+      "authorship": "assistant_original_draft",
+      "source_usage": "原创导学说明，非原文转载",
+      "status": "pending_human_review",
+      "publish_allowed": false,
+      "questions": [
+        {
+          "phase": "diagnostic",
+          "kind": "choice",
+          "prompt": "已知int x=2; int& r=x;，r与x是什么关系？",
+          "options": [
+            "r是x的独立副本",
+            "r拥有一份新分配的int",
+            "r与x必须占用两个独立int对象",
+            "r是x的别名"
+          ],
+          "answer": 3,
+          "explanation": "左值引用绑定已有对象，这里没有创建独立int副本。",
+          "skill_id": "public-C06-K001",
+          "source_url": "https://en.cppreference.com/cpp/language/reference_initialization"
+        },
+        {
+          "phase": "practice",
+          "kind": "choice",
+          "prompt": "在C++17的普通函数体中执行int x=2; int& r=x; r=5;。执行后x的值为多少？",
+          "options": [
+            "5",
+            "2",
+            "7",
+            "0"
+          ],
+          "answer": 0,
+          "explanation": "r绑定x，是x的非const左值引用。r=5将5赋给x，所以x最终为5，而不是原值2；这里没有初始化失败或其他操作。",
+          "skill_id": "public-C06-K001",
+          "source_url": "https://en.cppreference.com/cpp/language/reference_initialization"
+        },
+        {
+          "phase": "retest",
+          "kind": "choice",
+          "prompt": "执行int x=2,y=7; int& r=x; r=y;后，哪项正确？",
+          "options": [
+            "r成为空引用",
+            "x变为7，r仍引用x",
+            "r重新绑定y，x仍为2",
+            "x与y自动交换存储地址"
+          ],
+          "answer": 1,
+          "explanation": "该赋值修改引用对象的值，不重新绑定引用。",
+          "skill_id": "public-C06-K001",
+          "source_url": "https://en.cppreference.com/cpp/language/reference_initialization"
+        }
+      ]
+    },
+    {
+      "skill_id": "public-C06-K002",
+      "title": "函数重载",
+      "body": "函数重载允许同一作用域中的同名函数具有不同参数列表。调用时先确定候选，再根据实参及转换规则选择可行函数；不是简单选择最先书写的声明，也不是仅比较返回类型。仅返回类型不同而参数列表相同，不能单独构成普通函数重载。\n\n在只有void f(int)与void f(double)这两个非模板重载时，调用f(3)匹配int，调用f(3.0)匹配double。若实参需要转换，须进一步比较转换序列；出现同等优先且无法消歧的候选时应诊断二义性，不会让程序员依赖随机选择。\n\n训练方法是列出每个调用的实参类型、候选签名及所需转换。本文不展开模板偏序、用户定义转换及C++20约束的完整规则；遇到这些机制需进一步查阅重载解析条目。",
+      "body_sha256": "0dacd19e224ca4c532223bac4fa4525cd7ec7ee7d2d48015b76defdad34793f2",
+      "source_url": "https://en.cppreference.com/cpp/language/overload_resolution",
+      "authorship": "assistant_original_draft",
+      "source_usage": "原创导学说明，非原文转载",
+      "status": "pending_human_review",
+      "publish_allowed": false,
+      "questions": [
+        {
+          "phase": "diagnostic",
+          "kind": "choice",
+          "prompt": "普通函数能否仅靠返回类型不同、参数列表相同来构成重载？",
+          "options": [
+            "不能",
+            "任何时候都能",
+            "只有返回整数时能",
+            "只要声明顺序不同就能"
+          ],
+          "answer": 0,
+          "explanation": "返回类型本身不能单独区分这样的普通函数重载。",
+          "skill_id": "public-C06-K002",
+          "source_url": "https://en.cppreference.com/cpp/language/overload_resolution"
+        },
+        {
+          "phase": "practice",
+          "kind": "choice",
+          "prompt": "C++17中，同一作用域可见的f只有两个普通非模板重载void f(int)和void f(double)，无其他同名候选。调用f(3.0)会选择哪个？",
+          "options": [
+            "f(int)",
+            "因两个候选而必定二义性",
+            "没有可行候选",
+            "f(double)"
+          ],
+          "answer": 3,
+          "explanation": "3.0是double字面量。f(double)是精确匹配，f(int)需要浮点到整数转换，因而选择f(double)；两个候选不必然导致二义性，选择也不取决于声明顺序。",
+          "skill_id": "public-C06-K002",
+          "source_url": "https://en.cppreference.com/cpp/language/overload_resolution"
+        },
+        {
+          "phase": "retest",
+          "kind": "choice",
+          "prompt": "一个调用存在无法分出优先级的多个最佳可行重载，通常应怎样？",
+          "options": [
+            "选择函数名最长的声明",
+            "按返回值大小选择",
+            "诊断调用有二义性",
+            "自动执行所有重载"
+          ],
+          "answer": 2,
+          "explanation": "无法确定唯一最佳函数时，不能把任意一个候选当成确定结果。",
+          "skill_id": "public-C06-K002",
+          "source_url": "https://en.cppreference.com/cpp/language/overload_resolution"
+        }
+      ]
+    },
+    {
+      "skill_id": "public-C06-K003",
+      "title": "类与对象",
+      "body": "学习目标：区分类的定义与对象实例；识别实例状态、成员函数和类不变量。\n\n类为一组对象规定数据表示及允许的操作，对象则是具有自身状态和生命周期的具体实例。定义一个类，不等于创建该类的全部对象。两个同类对象通常各自拥有非静态数据成员；修改一个实例的成员，不会因此自动修改另一个独立实例。静态成员和共享资源须另行分析，不能套用这一判断。\n\n以账户为例，余额是对象状态，存入和支出是操作。设计接口时，应明确哪些操作可改变余额，以及操作后必须保持什么条件。若余额必须非负，构造和更新操作应共同维护该约束，而不是允许任意外部代码直接写入余额。类不变量是对象在对外可用时应满足的约束，并非简单地把所有成员设为private。\n\n推演任务：纸上画出两个账户对象，分别标出初始余额和一次操作后的状态，再解释哪些变化只属于一个实例。复查点：是否把类名当成了对象；是否忽略静态成员或共享数据；是否说明了不变量由哪些接口维护。\n\n本节为导学草稿，不覆盖C++对象模型、继承或并发访问的全部细节。",
+      "body_sha256": "354a77c9d2f50b6ac173581ffc0f967e320a805950db63cd480de9235b2e690b",
+      "source_url": "https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#Rc-struct",
+      "authorship": "assistant_original_draft",
+      "source_usage": "原创解释，来源仅作技术核对，非原文转载",
+      "status": "pending_human_review",
+      "publish_allowed": false,
+      "questions": [
+        {
+          "phase": "diagnostic",
+          "kind": "choice",
+          "prompt": "“类”和“对象”的关系，哪种描述更准确？",
+          "options": [
+            "类规定一类对象的表示与操作，对象是具体实例",
+            "每定义一个成员函数就自动产生一个独立对象",
+            "类与对象在所有上下文中完全等同",
+            "所有同类对象必须共享全部成员状态"
+          ],
+          "answer": 0,
+          "explanation": "类描述共同结构和操作；实例具有具体状态，不能混为一谈。",
+          "skill_id": "public-C06-K003",
+          "source_url": "https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#Rc-struct"
+        },
+        {
+          "phase": "practice",
+          "kind": "choice",
+          "prompt": "两个独立的Counter对象只含普通非静态整数成员，且没有共享状态。只修改第一个对象的该成员，第二个对象通常怎样？",
+          "options": [
+            "其对应成员必然同步改变",
+            "两个对象必然合并为一个对象",
+            "第二个对象必然立即销毁",
+            "其对应成员不因这次修改而自动改变"
+          ],
+          "answer": 3,
+          "explanation": "题目明确排除了静态成员和共享状态，普通成员状态属于各自实例。",
+          "skill_id": "public-C06-K003",
+          "source_url": "https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#Rc-struct"
+        },
+        {
+          "phase": "retest",
+          "kind": "choice",
+          "prompt": "账户对象要求余额非负，哪种设计更有助于维护这一约束？",
+          "options": [
+            "只把类名改成Account即可",
+            "禁止定义所有成员函数",
+            "用构造和受控更新接口共同保证约束",
+            "让任意外部代码随时写入余额"
+          ],
+          "answer": 2,
+          "explanation": "不变量需由对象初始化及后续状态变更共同维护，命名不能保证约束。",
+          "skill_id": "public-C06-K003",
+          "source_url": "https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#Rc-struct"
+        }
+      ]
+    },
+    {
+      "skill_id": "public-C06-K004",
+      "title": "构造析构与对象生命周期",
+      "body": "学习目标：解释构造的初始化职责，判断普通局部对象的退出清理顺序，区分对象生命周期与指针变量的可见范围。\n\n构造函数使对象进入可使用的状态。若类声明了不变量，正常构造完成后应建立该不变量。仅仅分配了一块内存，并不意味着该类对象已经正确初始化；把所有成员一律赋零也不必然满足类的业务要求。构造过程获取资源时，还必须考虑后续步骤失败时的清理责任。\n\n普通自动存储期局部对象在正常离开其作用域时销毁。同一作用域中，已成功构造的局部对象通常按构造完成顺序的逆序销毁。对象内部还有基类和成员子对象，其初始化顺序受语言规则约束，不能仅凭成员初始化列表的书写先后推断。这些规则应与动态分配对象的显式管理区分。\n\n函数返回后，局部对象的生命周期可能已经结束。返回指向该对象的指针或引用，并不能让对象因为仍然被引用而继续存在；后续通过悬空引用访问对象可能导致未定义行为。需要跨调用保留结果时，可考虑按值返回，或明确由拥有者管理的动态对象及其所有权。这里不把普通悬空引用与特定临时对象寿命延长规则混为一谈。\n\n推演任务：列出同一块中依次构造的a和b，在正常退出时标注销毁顺序；再检查一个返回局部对象引用的接口，写明引用指向的对象何时失效。复查点：是否把作用域和所有权混淆，是否考虑对象尚未成功构造的情况。\n\n本节不把异常终止、进程被强制结束等情况视为普通作用域退出。",
+      "body_sha256": "2105db9d4539209bbbd160ef360ab7e019b3ef1fcc8ede15b20944dfeed02288",
+      "source_url": "https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#Rc-ctor",
+      "authorship": "assistant_original_draft",
+      "source_usage": "原创解释，来源仅作技术核对，非原文转载",
+      "status": "pending_human_review",
+      "publish_allowed": false,
+      "questions": [
+        {
+          "phase": "diagnostic",
+          "kind": "choice",
+          "prompt": "一个C++类要求对象对外可用时满足类不变量。其构造函数正常完成时，主要应保证什么？",
+          "options": [
+            "允许对象以任意无效状态对外使用，统一由调用者修复",
+            "把所有资源句柄设为零就能满足任何类的不变量",
+            "对象已建立可用状态及该类不变量",
+            "只分配对象存储即可，不必初始化成员"
+          ],
+          "answer": 2,
+          "explanation": "正常构造完成应建立类不变量和可用状态。仅有存储不等于正确初始化；调用者不应承担修复任意无效对象的默认责任；某类要求的有效句柄也不必是零。",
+          "skill_id": "public-C06-K004",
+          "source_url": "https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#Rc-ctor"
+        },
+        {
+          "phase": "practice",
+          "kind": "choice",
+          "prompt": "同一作用域内先成功构造局部对象a，再成功构造b，随后正常退出，通常的销毁顺序是什么？",
+          "options": [
+            "先b后a",
+            "先a后b",
+            "两个对象都不会销毁",
+            "由变量名的字母顺序决定"
+          ],
+          "answer": 0,
+          "explanation": "普通自动局部对象在该条件下按构造完成的逆序销毁。",
+          "skill_id": "public-C06-K004",
+          "source_url": "https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#Rc-ctor"
+        },
+        {
+          "phase": "retest",
+          "kind": "choice",
+          "prompt": "函数返回其普通局部对象的引用，且没有任何延长生命周期的适用规则。调用方随后使用该引用有什么问题？",
+          "options": [
+            "引用一定自动复制原对象",
+            "返回引用会永久保留栈帧",
+            "编译成功就保证运行安全",
+            "所指对象已失效，引用可能悬空"
+          ],
+          "answer": 3,
+          "explanation": "引用本身不拥有该局部对象；对象销毁后不能继续据此访问。",
+          "skill_id": "public-C06-K004",
+          "source_url": "https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#Rc-ctor"
+        }
+      ]
+    },
+    {
+      "skill_id": "public-C06-K005",
+      "title": "封装与访问控制",
+      "body": "封装将状态与操作组织在一个边界内，访问控制限制哪些代码可以使用某些成员。public面向允许的外部接口，private通常由类成员及友元访问；protected还允许符合语言规则的派生类访问场景。派生并不意味着派生类可任意直接访问基类private成员。\n\n设计账户类时，允许外部通过deposit等受控接口改变状态，比公开余额字段更容易维护约束。但private不是加密或权限认证机制，也不会阻止成员函数本身错误地破坏状态。class和struct的一个基本差别是默认成员访问：class默认private，struct默认public；二者都可以显式指定访问级别。\n\n推演时逐个列出“谁调用、访问哪个成员、是否成员或友元”。检查访问规则与业务权限是否被混淆。本节不展开所有protected对象表达式限制、友元细则及模块规则。",
+      "body_sha256": "08148180904752d91105627a640c545e312bc37159f9a3120893b361c73811e4",
+      "source_url": "https://en.cppreference.com/cpp/language/access",
+      "authorship": "assistant_original_draft",
+      "source_usage": "原创导学说明，非原文转载",
+      "status": "pending_human_review",
+      "publish_allowed": false,
+      "questions": [
+        {
+          "phase": "diagnostic",
+          "kind": "choice",
+          "prompt": "未显式写访问说明时，class的普通成员默认访问级别是什么？",
+          "options": [
+            "由成员名称决定",
+            "private",
+            "public",
+            "protected"
+          ],
+          "answer": 1,
+          "explanation": "class默认private；struct的默认访问级别为public。",
+          "skill_id": "public-C06-K005",
+          "source_url": "https://en.cppreference.com/cpp/language/access"
+        },
+        {
+          "phase": "practice",
+          "kind": "choice",
+          "prompt": "希望外部代码修改账户余额时仍保持约束，哪种接口更合适？",
+          "options": [
+            "提供检查约束的公开操作，隐藏直接写入字段",
+            "只把字段改成较长名称",
+            "公开所有字段并依赖注释",
+            "禁止所有检查条件"
+          ],
+          "answer": 0,
+          "explanation": "受控操作可以在改变状态时检查及维护不变量。",
+          "skill_id": "public-C06-K005",
+          "source_url": "https://en.cppreference.com/cpp/language/access"
+        },
+        {
+          "phase": "retest",
+          "kind": "choice",
+          "prompt": "派生类成员函数是否因继承而自动获得直接访问基类private字段的权限？",
+          "options": [
+            "会，所有继承都开放private",
+            "只有字段名相同时会",
+            "只要使用this就会",
+            "不会，需使用允许的接口或适用的友元机制"
+          ],
+          "answer": 3,
+          "explanation": "继承不自动开放基类private成员的直接访问权限。",
+          "skill_id": "public-C06-K005",
+          "source_url": "https://en.cppreference.com/cpp/language/access"
+        }
+      ]
+    },
+    {
+      "skill_id": "public-C06-K006",
+      "title": "运算符重载",
+      "body": "运算符重载为用户定义类型提供运算符操作。它沿用已有运算符的语法和优先级，不能发明新的运算符符号，不能任意改变元数和优先级，也不能仅靠给两个内置类型编写普通重载就改变其内置运算。\n\n例如为复数定义加法时，应使结果符合使用者对加法的合理预期。重载operator+不能把表达式a+b*c的语法优先级变成先加后乘。实现还应检查是否意外改变操作数、是否返回可能悬空的引用，以及与复合赋值是否保持一致。\n\n推演时先按语言语法确定表达式结构，再分析重载函数的行为。重载并不保证一定短路；不能把内置逻辑运算的全部控制流性质不加区分地搬到用户定义运算符。本文不覆盖所有可重载运算符的特殊约束。",
+      "body_sha256": "b64582143c748858a25c85fe160f6d284c0cc68154d975756bcb1fe9097651a4",
+      "source_url": "https://en.cppreference.com/cpp/language/operators",
+      "authorship": "assistant_original_draft",
+      "source_usage": "原创导学说明，非原文转载",
+      "status": "pending_human_review",
+      "publish_allowed": false,
+      "questions": [
+        {
+          "phase": "diagnostic",
+          "kind": "choice",
+          "prompt": "重载operator+能否改变加法运算符原有的语法优先级？",
+          "options": [
+            "能，取决于声明顺序",
+            "只要声明为成员就能",
+            "不能",
+            "能，取决于函数返回类型"
+          ],
+          "answer": 2,
+          "explanation": "运算符重载不会改变既有优先级。",
+          "skill_id": "public-C06-K006",
+          "source_url": "https://en.cppreference.com/cpp/language/operators"
+        },
+        {
+          "phase": "practice",
+          "kind": "choice",
+          "prompt": "为复数类型设计operator+，哪个目标更合理？",
+          "options": [
+            "使每次运算随机改变运算含义",
+            "使语义符合复数加法及使用者预期",
+            "让加法符号只执行文件删除",
+            "依靠重载改变源代码括号结构"
+          ],
+          "answer": 1,
+          "explanation": "保持常见运算语义有助于可读性及正确使用。",
+          "skill_id": "public-C06-K006",
+          "source_url": "https://en.cppreference.com/cpp/language/operators"
+        },
+        {
+          "phase": "retest",
+          "kind": "choice",
+          "prompt": "想用一个全新的符号作为C++自定义运算符，能否仅通过operator声明实现？",
+          "options": [
+            "不能，只能重载语言允许的既有运算符",
+            "能，任何Unicode符号都自动可用",
+            "能，只要返回bool",
+            "能，只要把函数声明为friend"
+          ],
+          "answer": 0,
+          "explanation": "operator声明不能任意扩展语言的运算符集合。",
+          "skill_id": "public-C06-K006",
+          "source_url": "https://en.cppreference.com/cpp/language/operators"
+        }
+      ]
+    },
+    {
+      "skill_id": "public-C06-K007",
+      "title": "继承",
+      "body": "继承建立基类与派生类的结构关系。public继承通常用于表达可替换的类型关系；代码复用本身并不足以证明必须使用继承，组合也可组织内部实现。派生对象包含基类子对象，但访问、转换和多态行为仍受具体规则约束。\n\npublic继承下，基类public成员保持对外公开的访问属性，protected成员不会因此变成public；基类private成员也不会因继承而自动开放给派生类直接访问。访问继承与成员访问应分别分析。\n\n将派生对象按值复制到一个基类对象时，可能只复制基类部分，丢失派生部分，称为对象切片。需要保留动态类型行为时应考虑合适的基类引用或指针，并明确对象生命周期。本节不将private继承、虚继承、多继承布局及所有转换规则视为已经掌握。",
+      "body_sha256": "f295cb6c7918536c4449d549e2c9e9c3e8a1c4663ae80073cfa70540076d57f4",
+      "source_url": "https://en.cppreference.com/cpp/language/derived_class",
+      "authorship": "assistant_original_draft",
+      "source_usage": "原创导学说明，非原文转载",
+      "status": "pending_human_review",
+      "publish_allowed": false,
+      "questions": [
+        {
+          "phase": "diagnostic",
+          "kind": "choice",
+          "prompt": "仅为了复用某段实现，就一定应使用public继承吗？",
+          "options": [
+            "一定，组合不能复用实现",
+            "一定，继承总比组合安全",
+            "不一定，但只能改用全局变量",
+            "不一定，应比较组合与真实类型关系"
+          ],
+          "answer": 3,
+          "explanation": "public继承应体现合理的类型关系，不能仅以复用为唯一依据。",
+          "skill_id": "public-C06-K007",
+          "source_url": "https://en.cppreference.com/cpp/language/derived_class"
+        },
+        {
+          "phase": "practice",
+          "kind": "choice",
+          "prompt": "在public继承中，基类protected成员会自动变成对所有外部调用者公开吗？",
+          "options": [
+            "只要派生类有构造函数就会",
+            "只要基类没有虚函数就会",
+            "不会",
+            "会，和public成员相同"
+          ],
+          "answer": 2,
+          "explanation": "public继承不会把protected成员转成public。",
+          "skill_id": "public-C06-K007",
+          "source_url": "https://en.cppreference.com/cpp/language/derived_class"
+        },
+        {
+          "phase": "retest",
+          "kind": "choice",
+          "prompt": "C++17中struct Base{int b=1;}; struct Derived:Base{int d=2;}; 执行Derived source; Base target=source;后，target是什么？",
+          "options": [
+            "把原来的Base类定义永久增加一个d成员",
+            "一个独立Base对象，保留复制的基类部分，不具有Derived的d成员",
+            "动态类型自动变为Derived并带有d成员",
+            "自动成为指向source的引用"
+          ],
+          "answer": 1,
+          "explanation": "target按值初始化为Base对象，只保留被复制的基类部分，这就是对象切片。它没有变成引用，也未改变类定义；source对象的生命周期不因这次复制而自动结束。",
+          "skill_id": "public-C06-K007",
+          "source_url": "https://en.cppreference.com/cpp/language/derived_class"
+        }
+      ]
+    },
+    {
+      "skill_id": "public-C06-K008",
+      "title": "虚函数与多态",
+      "body": "虚函数支持在适用的调用场景中根据对象的动态类型选择最终覆写函数。通过基类引用或指针调用虚函数，和把派生对象切片为一个新的基类值对象，是不同场景。非虚函数不会仅因函数名相同就自动按相同机制动态分派。\n\n派生类使用override可让编译器检查该声明是否确实覆写了基类虚函数，避免参数或const限定不匹配时误以为已覆盖。若需要通过基类指针delete派生对象，通常必须有合适的虚析构设计；不能把所有基类析构都默认为安全。\n\n分析步骤是确定对象实际类型、表达式静态类型、函数是否虚函数以及调用环境。构造与析构期间的虚调用有额外规则，不能套用完整派生对象已就绪时的推断。本节只训练普通已构造对象的调用。",
+      "body_sha256": "eef299bda6a288cd62c36128e45c3da9d69d95de36291a9e667d8feb7780ef1f",
+      "source_url": "https://en.cppreference.com/cpp/language/virtual",
+      "authorship": "assistant_original_draft",
+      "source_usage": "原创导学说明，非原文转载",
+      "status": "pending_human_review",
+      "publish_allowed": false,
+      "questions": [
+        {
+          "phase": "diagnostic",
+          "kind": "choice",
+          "prompt": "普通已构造对象通过基类引用调用虚函数，通常根据什么选择最终覆写？",
+          "options": [
+            "对象动态类型",
+            "引用变量名长度",
+            "源文件扩展名",
+            "函数声明的排版位置"
+          ],
+          "answer": 0,
+          "explanation": "虚分派关注对象动态类型，而不是变量名或排版。",
+          "skill_id": "public-C06-K008",
+          "source_url": "https://en.cppreference.com/cpp/language/virtual"
+        },
+        {
+          "phase": "practice",
+          "kind": "choice",
+          "prompt": "C++17中，在派生类成员函数声明上写override，主要带来哪种保证？",
+          "options": [
+            "编译期检查该函数确实覆写基类虚函数，不满足覆写条件时报错",
+            "即使参数列表不同，也强制当成同一虚函数的覆写",
+            "仅在运行时比较函数名称，不做编译期检查",
+            "把基类的所有非虚函数自动改为虚函数"
+          ],
+          "answer": 0,
+          "explanation": "override要求该声明实际覆写基类虚函数，参数及相关限定等必须满足覆写规则；否则程序不合法。它不强行合并不同签名，也不改变其他函数的虚属性。",
+          "skill_id": "public-C06-K008",
+          "source_url": "https://en.cppreference.com/cpp/language/virtual"
+        },
+        {
+          "phase": "retest",
+          "kind": "choice",
+          "prompt": "C++17中，Base有公开非虚析构，Derived公开继承Base。需使Base* p=new Derived; delete p;成为正确的多态删除，哪项修改合适？",
+          "options": [
+            "只把Derived析构声明为virtual，Base析构仍非虚",
+            "只把Base析构改成protected，仍在普通main中执行delete p",
+            "只给Base增加另一个虚成员函数，Base析构仍非虚",
+            "让Base析构为可访问的virtual析构"
+          ],
+          "answer": 3,
+          "explanation": "通过Base指针删除Derived对象，需要正确的基类虚析构设计。仅使Derived析构为虚不改变Base析构的非虚属性；protected会使普通main的删除访问不合法；其他虚成员函数也不会自动令Base析构成为虚函数。",
+          "skill_id": "public-C06-K008",
+          "source_url": "https://en.cppreference.com/cpp/language/virtual"
+        }
+      ]
+    },
+    {
+      "skill_id": "public-C06-K009",
+      "title": "模板基础",
+      "body": "模板描述一族可按模板实参产生具体实体的定义，既可涉及类型参数，也可涉及符合规则的非类型参数。函数模板并不等于不检查类型的文本宏；实例化后的操作必须对具体实参成立。\n\n例如template<class T> T twice(T x){ return x+x; }要求相应类型支持这里使用的加法，且结果能按返回类型规则使用。对int或合适字符串类型的含义可以不同；不能因为模板定义成功，就认为所有类型实例化都成功。函数模板实参推导和重载解析相互作用，也不保证任何调用都得到唯一可行函数。\n\n学习时分别标出模板参数、调用实参及函数体对类型提出的操作要求。模板通常要让实例化点能取得所需定义；把普通源文件组织经验机械搬到模板可能造成链接或实例化问题。本节不覆盖偏特化、模板元编程及concepts完整规则。",
+      "body_sha256": "87427970be08ad04565aefb3b90915bd2713bb9bb488007714099dee5c0c3f2f",
+      "source_url": "https://en.cppreference.com/cpp/language/templates",
+      "authorship": "assistant_original_draft",
+      "source_usage": "原创导学说明，非原文转载",
+      "status": "pending_human_review",
+      "publish_allowed": false,
+      "questions": [
+        {
+          "phase": "diagnostic",
+          "kind": "choice",
+          "prompt": "模板相对简单文本替换宏的一个重要区别是什么？",
+          "options": [
+            "模板必须在运行时解析源码",
+            "模板实例化仍受类型及语言语义规则约束",
+            "模板完全跳过类型检查",
+            "模板只允许int参数"
+          ],
+          "answer": 1,
+          "explanation": "模板是语言层面的泛型机制，具体实例仍须满足语义要求。",
+          "skill_id": "public-C06-K009",
+          "source_url": "https://en.cppreference.com/cpp/language/templates"
+        },
+        {
+          "phase": "practice",
+          "kind": "choice",
+          "prompt": "C++17中定义template<class T> T twice(T x){return x+x;}。只检查函数体对选定类型T的要求，不讨论其他重载或SFINAE，哪项最相关？",
+          "options": [
+            "调用时对象是否必须用new创建",
+            "定义所在文件是否必须叫main.cpp",
+            "x+x对T是否有效，且结果能按返回T的规则使用",
+            "T的名称是否恰好只有一个字符"
+          ],
+          "answer": 2,
+          "explanation": "函数体执行x+x并返回T，因此需要相应加法表达式和返回使用合法。类型名称长度、对象在堆还是栈上以及文件是否叫main.cpp，不是这里函数体要求的操作约束。",
+          "skill_id": "public-C06-K009",
+          "source_url": "https://en.cppreference.com/cpp/language/templates"
+        },
+        {
+          "phase": "retest",
+          "kind": "choice",
+          "prompt": "某函数模板用int调用成功，能否据此保证任意类型调用都成功？",
+          "options": [
+            "能，首次实例会关闭全部后续检查",
+            "能，只要模板参数叫T",
+            "能，只要返回值非空",
+            "不能，每个实例仍须满足所用操作及转换条件"
+          ],
+          "answer": 3,
+          "explanation": "一个类型上的成功不能证明所有模板实参都有效。",
+          "skill_id": "public-C06-K009",
+          "source_url": "https://en.cppreference.com/cpp/language/templates"
+        }
+      ]
+    },
+    {
+      "skill_id": "public-C06-K010",
+      "title": "异常处理",
+      "body": "异常用于把错误信息沿调用链交给合适的处理位置，通常由throw引发并由匹配的catch处理。异常展开会对被退出作用域中的已构造自动对象执行清理，因此应与资源拥有者设计协同，而不是认为抛出异常后资源自动都安全。\n\n匹配异常时，catch顺序很重要。较具体的异常处理应放在适当的更一般处理之前；catch(...)可捕获任何异常，放在前面会影响后续处理的可达性。捕获标准异常基类时，常用const引用来避免不必要复制及切片。\n\nnoexcept并不等于函数绝不会遇到错误；它约束异常是否可以传播出函数。异常逃出一个noexcept函数会导致终止，而不是自动变成返回错误码。应在接口设计中明确可恢复错误如何传达，并避免析构在展开时再向外抛异常。本节不覆盖所有异常安全保证层级。",
+      "body_sha256": "8596b4a16c39b23cea47e240843db1dc7294e6e9646014f4ca187eda6f3db47b",
+      "source_url": "https://en.cppreference.com/cpp/language/exceptions",
+      "authorship": "assistant_original_draft",
+      "source_usage": "原创导学说明，非原文转载",
+      "status": "pending_human_review",
+      "publish_allowed": false,
+      "questions": [
+        {
+          "phase": "diagnostic",
+          "kind": "choice",
+          "prompt": "发生适用的异常栈展开时，已成功构造的自动对象通常怎样处理？",
+          "options": [
+            "自动取消所有析构",
+            "一定继续运行原作用域后续语句",
+            "执行其析构清理",
+            "全部复制到全局存储"
+          ],
+          "answer": 2,
+          "explanation": "退出作用域时清理已构造对象是异常安全资源管理的重要基础。",
+          "skill_id": "public-C06-K010",
+          "source_url": "https://en.cppreference.com/cpp/language/exceptions"
+        },
+        {
+          "phase": "practice",
+          "kind": "choice",
+          "prompt": "需要同时捕获具体派生异常和一般基类异常，处理顺序通常怎样安排？",
+          "options": [
+            "catch顺序没有影响",
+            "更具体的处理放在相应一般处理之前",
+            "一般处理必须最先，具体处理永远仍会执行",
+            "按异常类型名的字符长度排序"
+          ],
+          "answer": 1,
+          "explanation": "先到的一般匹配可能截获本应细分处理的异常。",
+          "skill_id": "public-C06-K010",
+          "source_url": "https://en.cppreference.com/cpp/language/exceptions"
+        },
+        {
+          "phase": "retest",
+          "kind": "choice",
+          "prompt": "异常传播出noexcept函数且未在内部处理，会怎样？",
+          "options": [
+            "触发终止处理",
+            "自动改写为返回0",
+            "自动删除noexcept声明并继续",
+            "自动变成编译期模板参数"
+          ],
+          "answer": 0,
+          "explanation": "noexcept不是错误码转换器，异常越过其边界会导致终止。",
+          "skill_id": "public-C06-K010",
+          "source_url": "https://en.cppreference.com/cpp/language/exceptions"
+        }
+      ]
+    },
+    {
+      "skill_id": "public-C06-K011",
+      "title": "标准容器与迭代器",
+      "body": "标准容器提供组织元素及访问元素的接口。选择容器时应考虑数据规模、访问方式、插入删除和迭代器稳定性。迭代器不是永久有效的元素身份；容器修改可能使先前保存的迭代器、指针或引用失效，具体规则依容器和操作而异。\n\nstd::vector把元素存放在连续存储中，适合随机访问。若追加元素引发重新分配，原元素位置改变，原有迭代器和引用会失效。不能仅因为某次运行看似正常，就继续使用失效迭代器。即使没有重新分配，也需要检查操作位置和end迭代器等具体规则。\n\n对于常见范围[begin,end)，end表示尾后位置，不是可解引用的最后一个元素。空容器可有begin等于end，不能据此解引用。推演任务是列出修改前保存的访问对象、执行的容器操作及适用失效规则，再决定是否需要重新取得迭代器。本节不概括其他容器为与vector相同。",
+      "body_sha256": "6a6f47870adec04629cdd63955d36edaa8ece226bbbe2da22249c14fd9f26ee7",
+      "source_url": "https://en.cppreference.com/cpp/container/vector",
+      "authorship": "assistant_original_draft",
+      "source_usage": "原创导学说明，非原文转载",
+      "status": "pending_human_review",
+      "publish_allowed": false,
+      "questions": [
+        {
+          "phase": "diagnostic",
+          "kind": "choice",
+          "prompt": "标准范围[begin,end)中，end通常表示什么？",
+          "options": [
+            "最后一个有效元素本身",
+            "第一个有效元素的别名",
+            "容器中最大的元素",
+            "尾后位置，不应直接解引用"
+          ],
+          "answer": 3,
+          "explanation": "半开范围不包含end位置。",
+          "skill_id": "public-C06-K011",
+          "source_url": "https://en.cppreference.com/cpp/container/vector"
+        },
+        {
+          "phase": "practice",
+          "kind": "choice",
+          "prompt": "vector追加元素导致重新分配后，旧元素迭代器和引用应怎样看待？",
+          "options": [
+            "只要变量名未变就有效",
+            "自动改成新数组的同名变量",
+            "已经失效，应重新取得合适访问对象",
+            "保证全部继续有效"
+          ],
+          "answer": 2,
+          "explanation": "重新分配会改变存储，旧迭代器和引用不能继续按原地址使用。",
+          "skill_id": "public-C06-K011",
+          "source_url": "https://en.cppreference.com/cpp/container/vector"
+        },
+        {
+          "phase": "retest",
+          "kind": "choice",
+          "prompt": "C++17中std::vector<int> v;刚创建且为空。以下哪项可以安全检查是否为空，而不访问不存在的元素？",
+          "options": [
+            "v.front()",
+            "v.empty()",
+            "*v.begin()",
+            "v[0]"
+          ],
+          "answer": 1,
+          "explanation": "v.empty()检查容器是否为空，不解引用元素。此时begin()==end()，不能解引用begin；空容器也没有可由下标0或front读取的元素。",
+          "skill_id": "public-C06-K011",
+          "source_url": "https://en.cppreference.com/cpp/container/vector"
+        }
+      ]
+    },
+    {
+      "skill_id": "public-C06-K012",
+      "title": "资源管理与RAII",
+      "body": "学习目标：说明资源获取与释放的配对责任；识别RAII拥有者和非拥有引用；分析正常退出及异常展开时的清理。\n\nRAII把资源所有权与对象生命周期联系起来。资源可以是动态内存、文件、锁或其他必须配对释放的句柄。典型做法是在对象成功构造或取得所有权时接管资源，在析构时按约定释放。这样，局部控制流的多条退出路径由同一个拥有者负责清理，而不要求每条路径都手工重复释放语句。\n\n考虑一个已经成功打开文件的拥有者对象，随后业务操作抛出异常。若发生正常的C++栈展开且该对象位于被退出的作用域，析构清理能够释放其持有资源。RAII不是承诺任何终止方式都一定运行析构函数：强制结束进程等情况不能按普通栈展开推断。析构过程也应避免向外传播异常，尤其在已有异常展开期间。\n\n拥有关系要明确。指针和引用并不天然意味着拥有资源，非拥有观察者不应擅自释放资源。std::unique_ptr表达独占所有权，所有权可以移动；它不能像普通可复制值那样复制为两个独立拥有者。shared_ptr用于需要共享所有权的情形，也不能把它误当作消除所有生命周期问题的通用工具。\n\n推演任务：为“获得资源、操作成功、操作失败”画出三条路径，并在每条路径上指出谁负责释放。若两个位置都打算释放同一资源，检查是否会重复释放；若没有位置负责释放，检查是否泄漏。复查点：拥有者是否唯一或共享机制是否明确，观察者是否可能超过拥有者寿命。\n\n本节只提供RAII导学，不替代具体库类型的线程安全、关闭错误处理及平台句柄规则。",
+      "body_sha256": "acefff0ba6ec51eb96530612b965765d7ff4ffbfd3d6c286dad45ce6d9003496",
+      "source_url": "https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#Rr-raii",
+      "authorship": "assistant_original_draft",
+      "source_usage": "原创解释，来源仅作技术核对，非原文转载",
+      "status": "pending_human_review",
+      "publish_allowed": false,
+      "questions": [
+        {
+          "phase": "diagnostic",
+          "kind": "choice",
+          "prompt": "RAII管理资源的核心思路是什么？",
+          "options": [
+            "把每个资源都声明为全局变量",
+            "依靠垃圾字符覆盖资源句柄",
+            "把资源所有权及释放责任绑定到对象生命周期",
+            "只在程序最后一行统一释放所有资源"
+          ],
+          "answer": 2,
+          "explanation": "RAII利用对象的初始化和析构管理配对资源责任。",
+          "skill_id": "public-C06-K012",
+          "source_url": "https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#Rr-raii"
+        },
+        {
+          "phase": "practice",
+          "kind": "choice",
+          "prompt": "局部RAII拥有者已成功构造，随后操作抛异常并正常进行栈展开，离开其作用域时通常会怎样？",
+          "options": [
+            "异常会自动把拥有者变成静态对象",
+            "析构清理按拥有者约定释放资源",
+            "所有析构函数都自动失效",
+            "资源必须无条件泄漏"
+          ],
+          "answer": 1,
+          "explanation": "在题设的正常栈展开条件下，对已构造自动对象执行析构；不推广到强制终止。",
+          "skill_id": "public-C06-K012",
+          "source_url": "https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#Rr-raii"
+        },
+        {
+          "phase": "retest",
+          "kind": "choice",
+          "prompt": "需要表达动态对象的独占所有权，并把所有权交给另一个位置，哪种做法更合适？",
+          "options": [
+            "移动std::unique_ptr以转移所有权",
+            "复制unique_ptr以得到两个独占拥有者",
+            "让任意借用引用负责delete",
+            "把裸指针复制次数当作所有者数量"
+          ],
+          "answer": 0,
+          "explanation": "unique_ptr禁止复制，但可移动以转移独占所有权；借用引用不因此承担释放责任。",
+          "skill_id": "public-C06-K012",
+          "source_url": "https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#Rr-raii"
+        }
+      ]
+    }
+  ],
+  "units_count": 12,
+  "questions_count": 36,
+  "structural_validation": "passed",
+  "content_accuracy_review_complete": false,
+  "compiler_execution_performed": false,
+  "formal_database_modified": false,
+  "limitations": [
+    "导学草稿不等于完整课程教材",
+    "未调用云端模型出题",
+    "未通过编译运行验收",
+    "不得作为已发布诊断题或掌握度证据使用"
+  ],
+  "publish_allowed": false
+}
