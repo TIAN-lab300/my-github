@@ -6,7 +6,7 @@
 
 真实账号登录、首次改密、本人改密、会话过期、失败冷却、账号停用/恢复/重置及审计；班级、邀请码、入退班、成员移除与归档；资料上传/发布/下架、文本PDF、音视频附件与字幕、网址登记、私有资料、授权下载、阅读记录和FTS5检索；教师任务、分配、撤回、学生作答、即时反馈、主观复核及评分更正；目标、诊断、BKT、预算、路径接受、打卡测验、重规划预览与画像历史。
 
-本地规划支持原有主题及已审核的新主题图谱与独立题库。已接入离线OCR、语音转写、FastEmbed本地中文向量、Tavily/百炼原生搜索适配器、教师授权网页导入和云端四Agent分支。云端需服务端密钥，代码自动判题需Docker。真实供应商调用、60场景语义评价与独立电脑试用仍待环境就绪。完整状态见 [实现记录](docs/evidence/implementation/implementation-status.md)。
+本地规划支持原有主题及已审核的新主题图谱与独立题库。已接入离线OCR、语音转写、FastEmbed本地中文向量、Tavily/百炼原生搜索适配器、教师授权网页导入和云端四Agent分支。云端需服务端密钥，代码自动判题需Docker。已完成部分真实供应商与隔离验收，不能据此宣称完整教学质量或独立电脑部署通过。完整状态见 [实现记录](docs/evidence/implementation/implementation-status.md)。
 
 ## Windows安装与启动
 
@@ -75,3 +75,8 @@ $env:PYTHONPATH = 'backend'
 ## 云端更新合并
 
 队友更新与课程学习功能已合并，默认继续使用backend/data。云端启动可运行 `powershell -ExecutionPolicy Bypass -File .\scripts\start-cloud.ps1 -Provider DeepSeek`，也支持DashScope、OpenAI。详见[合并说明](docs/evidence/implementation/teammate-merge-20261115.md)。
+
+
+## 当前源码候选（2026-12-08）
+
+当前版本为`diagnostic-alignment-2026.12.08-rc1`，迁移基线0047。诊断适配预览6例通过；新覆盖展示和复测规则待重启后实际验收。历史错误证据尚未更正，新增课程内容均为草稿，未发布。详见[发布清单](docs/deployment/发布清单_2026-12-08.md)。四份主文档位于`docx`目录，均为Markdown。GitHub源码下载包不包含业务数据库、密钥、依赖环境及已构建前端；源码更新不会自动重制安装程序。

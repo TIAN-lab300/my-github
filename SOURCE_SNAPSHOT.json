@@ -1,22 +1,40 @@
 {
   "snapshot_date": "2026-12-08",
   "purpose": "Source-only snapshot of the local Zhixing project on an isolated teammate-repository branch",
-  "base_commit": "4b6b9ea082240d6835a044ddc3fafe46866b3741",
-  "branch": "codex/zhixing-local-update-20261208-01",
+  "base_commit": "4b8217f8452d1880e2ee756515823c7fd1847277",
+  "branch": "codex/diagnostic-release-docs-20261208-01",
   "validation": {
     "frontend_typescript_no_emit": "passed",
     "focused_backend_tests": {
-      "files": ["test_question_review_payload.py", "test_question_review_only.py", "test_option_order.py"],
+      "files": [
+        "test_question_review_payload.py",
+        "test_question_review_only.py",
+        "test_option_order.py"
+      ],
       "passed": 21,
       "scope": "Targeted checks only; not a claim that the entire project test suite passes"
-    }
+    },
+    "alignment_related_tests_passed": 27,
+    "existing_retest_tests_passed": 21,
+    "cloud_preview_cases_passed": 6,
+    "frontend_build": "passed",
+    "whole_project_suite": "not_claimed"
   },
-  "excluded": ["live databases", "uploads and user records", "API keys and private environment files", "local acceptance reports", "virtual environments", "node_modules", "installer caches"],
+  "excluded": [
+    "live databases",
+    "uploads and user records",
+    "API keys and private environment files",
+    "local acceptance reports",
+    "virtual environments",
+    "node_modules",
+    "installer caches"
+  ],
   "curriculum_drafts": {
     "included_as_authored_json_only": true,
     "human_review_complete": false,
     "published": false,
     "automatic_import_on_startup": false
   },
-  "note": "No default-branch update or merge is part of this snapshot. Initialize a separate database when installing on another computer."
+  "note": "Source-only candidate. Latest coverage UI and retest contract require service restart and real acceptance. Historical grades and mastery were not corrected. No merge is part of this upload.",
+  "version": "diagnostic-alignment-2026.12.08-rc1"
 }

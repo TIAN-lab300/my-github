@@ -5,8 +5,49 @@ from fastapi import APIRouter,Depends,BackgroundTasks,HTTPException,Body
 from app.core.db import *
 from app.core.security import *
 from app.schemas import ModelInput
+from pydantic import BaseModel,Field,StrictInt
 
 router=APIRouter()
+
+
+class AlignmentTopic(BaseModel):
+    id:str=Field(min_length=1,max_length=200)
+    name:str=Field(min_length=1,max_length=500)
+
+
+class AlignmentSource(BaseModel):
+    title:str=Field(min_length=1,max_length=500)
+    url:str=Field(default='',max_length=2000)
+    excerpt:str=Field(min_length=8,max_length=5000)
+
+
+class AlignmentQuestion(BaseModel):
+    prompt:str=Field(min_length=1,max_length=2000)
+    options:list[str]=Field(min_length=2,max_length=6)
+    answer:StrictInt
+    explanation:str=Field(min_length=1,max_length=2000)
+
+
+class AlignmentPreview(BaseModel):
+    topic:AlignmentTopic
+    source:AlignmentSource
+    question:AlignmentQuestion|None=None
+
+
+@router.post('/admin/diagnostics/alignment-preview')
+def diagnostic_alignment_preview(body:AlignmentPreview,user=Depends(current_user)):
+    role(user,'admin')
+    question=body.question.model_dump() if body.question else None
+    if question and (not 0<=question['answer']<len(question['options']) or
+            any(not o.strip() or len(o)>500 for o in question['options']) or
+            len(set(o.strip() for o in question['options']))!=len(question['options'])):
+        fail(422,'预览题目的选项或答案无效')
+    from app.services.diagnostic_alignment import review
+    accepted,code=review(body.topic.model_dump(),body.source.model_dump(),question)
+    from app.services.public_diagnostic import alignment_message
+    return {'accepted':accepted,'code':code,'message':alignment_message(code),
+            'contract':'goal-diagnostic-alignment-v1','preview_only':True,
+            'paper_created':False,'learning_evidence_written':False,'published':False}
 
 
 def call_model(config,prompt):

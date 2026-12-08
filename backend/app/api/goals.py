@@ -275,8 +275,9 @@ def diagnose(id:str,user=Depends(current_user)):
         existing=one(db,"SELECT * FROM diagnoses WHERE goal_id=:g AND goal_version=:v AND bank_version NOT LIKE 'retired:%' ORDER BY created_at DESC",g=id,v=g['version'])
         if existing:
             return {'id':existing['id'],'questions':public_questions(json.loads(existing['questions'])),'attempt_id':existing['attempt_id']}
-        if not questions:
-            fail(409,'暂未生成诊断题：'+'；'.join(node['name']+'（'+coverage_report.get(node['id'],'缺少有效依据')+'）' for node in missing_nodes)+'。请联系教师补充对应知识点的资料与诊断题；若提示搜索未配置或模型不可用，请联系管理员检查配置。处理后重新点击“开始／继续本目标诊断”。首次学习路径须先提交诊断，当前尚不能生成。','DIAGNOSTIC_COVERAGE_GAP')
+        unresolved=required-{q['skill'] for q in questions}
+        if not questions or unresolved:
+            fail(409,'诊断尚未完整覆盖，未保存试卷：'+'；'.join(node['name']+'（'+coverage_report.get(node['id'],'缺少有效依据')+'）' for node in graph if node['id'] in unresolved)+'。请联系教师补充对应知识点的资料与诊断题；若提示搜索未配置或模型不可用，请联系管理员检查配置。处理后重新点击“开始／继续本目标诊断”。首次学习路径须先提交诊断，当前尚不能生成。','DIAGNOSTIC_COVERAGE_GAP')
         if missing_nodes and generated:
             from app.services.content_gap_filler import persist_generated
             persist_generated(db,user['id'],id,generated)
@@ -314,6 +315,8 @@ def diagnostic(id:str,user=Depends(current_user)):
         unknown=closure(graph,json.loads(goal['skills']))-mapped
         d['unknown_skills']=[node['name'] for node in graph if node['id'] in unknown]
         d['coverage']={'mapped_skills':sorted(mapped),'question_count':len(d['questions']),'confidence':'normal' if len(d['questions'])>=6 else 'low'}
+        from app.services.diagnostic_coverage import summarize
+        d['coverage'].update(summarize(graph,json.loads(goal['skills']),d['questions'],goal['version']==d['goal_version']))
         d['mastery']=json.loads(d.pop('mastery_snapshot')) if d['attempt_id'] else {}
         return d
 

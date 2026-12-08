@@ -43,7 +43,7 @@ def create(ident,user,consent=False):
         from fastapi import HTTPException
         import hashlib,os
         folder=DATA/'retest-drafts';folder.mkdir(exist_ok=True)
-        namespace=hashlib.sha256(dump({'student':user['id'],'goal':ident,'version':goal['version'],'graph':snapshot,'contract':'content-review-v3-numeric-key'}).encode()).hexdigest()
+        namespace=hashlib.sha256(dump({'student':user['id'],'goal':ident,'version':goal['version'],'graph':snapshot,'contract':'content-review-v4-alignment-blueprint'}).encode()).hexdigest()
         def fill(skill):
             path=folder/(namespace+'-'+hashlib.sha256(skill.encode()).hexdigest()+'.json')
             try:

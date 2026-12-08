@@ -69,8 +69,13 @@ def _grounding(skill_name):
 
 
 def _review_questions(model_call,skill,questions):
+    from app.services.diagnostic_alignment import blueprint,intro_question
+    if any(intro_question(q['prompt']) for q in questions):
+        raise ValueError('QUESTION_INTRO_ONLY：课程介绍记忆题不能用于知识点诊断')
     response,_=model_call('DiagnosticQuestionReviewAgent',{
         'operation':'retest-question-content-review-v1','skill_name':skill['name'],
+        'blueprint':blueprint(skill),
+        'alignment_instruction':'按蓝图独立核查题目实际测量的能力，不凭skill_id通过；拒绝跨课程错配、课程宣传记忆与场景混杂。实操目标选择题只形成相关理解证据。不臆造未提供的资料依据。',
         'questions':[{'prompt':q['prompt'],'options':q['options'],'answer':int(q['answer']),'explanation':q['explanation']} for q in questions],
         'instruction':'独立核对每题是否直接测量知识点、有且仅有一个正确选项、答案解析一致、必要条件齐全。数值题自行计算；仅Q-learning数值更新题需要给出奖励、旧Q值、学习率、折扣与下一状态最大Q值，概念题不要求提供数值。接口方法由契约决定，不可无依据宣称PUT等为必选。观测不等于完整状态。不能仅因格式完整判通过；不要重写题目或补猜缺失条件。',
         'output':{'reviews':[{'index':0,'valid':True,'reason':'逐题核算与判断依据'}]}})
