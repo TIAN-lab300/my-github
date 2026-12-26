@@ -1,3 +1,5 @@
+import {VideoStudy} from './VideoStudy';
+import type {Entry} from './CourseLinks';
 import {useEffect,useRef,useState} from 'react';
 import {api} from './api';
 import {LearningTutor} from './LearningTutor';
@@ -5,8 +7,9 @@ import {CoursePlanning} from './CoursePlanning';
 import {CourseMaterials} from './CourseMaterials';
 import {CourseKnowledgeOutline} from './CourseKnowledgeOutline';
 import {ChapterManager} from './ChapterManager';
-export function CourseLearning({courseId,role,onOpen}:{courseId:string;role:string;onOpen:(id:string)=>void}){
+export function CourseLearning({courseId,role,onOpen,links=[],courseName}:{links?:Entry[];courseName?:string;courseId:string;role:string;onOpen:(id:string)=>void}){
  const [data,setData]=useState<any>(null),[progress,setProgress]=useState<any>(null),[paper,setPaper]=useState<any>(null);
+ const assessment=useRef<HTMLDetailsElement>(null);
  const [answers,setAnswers]=useState<Record<string,number|string>>({}),[selected,setSelected]=useState<string[]>([]),[phase,setPhase]=useState('practice'),[count,setCount]=useState(1);
  const [kind,setKind]=useState('all'),[draftKind,setDraftKind]=useState('choice');
  const [tutorTarget,setTutorTarget]=useState<{skill_id:string;item_id:string;prompt:string}|null>(null);
@@ -36,8 +39,17 @@ export function CourseLearning({courseId,role,onOpen}:{courseId:string;role:stri
  <button disabled={busy} onClick={()=>void act(load)}>刷新学习与题库状态</button>
  {data.chapter_structure?<CourseKnowledgeOutline data={data} role={role} selected={selected} onSelect={setSelected} onOpen={onOpen} onSaved={async()=>{setMessage('阅读用时已自动保存，请通过测验验证掌握情况');await load()}} readiness={readiness}/>:<p role="status">当前服务尚未加载章节展示接口，请重启云端搜索版后刷新。</p>}
  {role==='admin'&&data.chapter_structure&&<ChapterManager courseId={courseId} skills={data.skills} structure={data.chapter_structure} onChanged={load}/>}
+ <VideoStudy courseId={courseId} key={'video-'+courseId} links={links} name={courseName||data.name||courseId}
+   chapters={data.chapter_structure?.chapters||[]} skills={data.skills||[]} available={eligible}
+   student={role==='student'} ready={!!readiness && validCount} onPractice={ids=>{
+     setSelected(ids);
+     if(assessment.current){
+       assessment.current.open=true;
+       assessment.current.scrollIntoView({block:'start'});
+     }
+   }}/>
  <details><summary>课程资料阅读与导入</summary><CourseMaterials courseId={courseId} role={role} onOpen={onOpen} refreshToken={data.chapter_structure?.revision||''} onCourseChanged={load}/></details>
- <details><summary>测验、评价与路径规划</summary>
+ <details ref={assessment}><summary>测验、评价与路径规划</summary>
  <p>正式教学正文和题目需逐项关联并审核发布，目录导读不会自动成为教学内容。</p>
  {data.bank_releases?.map((r:any)=><p className="notice" key={r.id}>已导入项目原创基础题库：题量和题型以各知识点可用题为准。AI辅助编写并技术校验，未经授课教师审核及难度标定，非北理工官方试题；来源说明：{r.provenance}。重测题用尽后需扩充题库。</p>)}
  {!!data.project_rubrics?.length&&<section aria-label="项目任务与评分量规"><h3>项目任务与评分量规</h3><p>本课程由教师根据提交证据评价，不生成替代项目验收的选择题。这是项目建议量规，需与实际课程要求核对。</p>{data.project_rubrics.map((r:any)=><details key={r.id}><summary>{r.skill_name} · 满分{r.max_score}分</summary><p>{r.task}</p><p>提交材料：{r.deliverables.join('、')}</p><ul>{r.criteria.map((c:string)=><li key={c}>{c}</li>)}</ul>{Object.entries(r.levels).map(([score,description])=><p key={score}>{score}分：{String(description)}</p>)}</details>)}</section>}
